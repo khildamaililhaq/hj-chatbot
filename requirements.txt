@@ -2,3 +2,22 @@ starlette>=0.40.0
 uvicorn>=0.30.0
 jinja2>=3.1.0
 python-multipart>=0.0.9
+
+# nanobot 0.4.x requires mcp 1.x. mcp 2.x removed mcp.types.CacheableResult,
+# which litellm-based nanobot releases tried to import.
+mcp>=1.26.0,<2.0.0
+
+# Channel plugins ship their SDK dependencies separately in nanobot 0.4.x.
+# Telegram
+python-telegram-bot[socks,webhooks]>=22.6,<23.0
+socksio>=1.0.0,<2.0.0
+python-socks[asyncio]>=2.8.0,<3.0.0; sys_platform != "win32"
+
+# WhatsApp (linked-device pairing)
+neonize>=0.4.3.post0,<0.5.0
+python-magic>=0.4.27; sys_platform != "win32"
+python-magic-bin>=0.4.14; sys_platform == "win32"
+segno>=1.6.1,<2.0.0
+
+# Feishu / Lark
+lark-oapi>=1.5.0,<2.0.0

@@ -31,7 +31,23 @@ from nanobot.config.loader import (
 from nanobot.config.schema import Config
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
-SECRET_FIELDS = {"api_key", "apiKey", "token", "app_secret", "appSecret", "encrypt_key", "encryptKey", "verification_token", "verificationToken"}
+SECRET_FIELDS = {
+    "api_key",
+    "apiKey",
+    "token",
+    "app_secret",
+    "appSecret",
+    "encrypt_key",
+    "encryptKey",
+    "verification_token",
+    "verificationToken",
+    "webhook_secret_token",
+    "webhookSecretToken",
+    "token_issue_secret",
+    "tokenIssueSecret",
+}
+KNOWN_CHANNELS = ("telegram", "whatsapp", "feishu")
+KNOWN_PROVIDERS = ("anthropic", "openai", "openrouter", "deepseek", "groq", "gemini", "zhipu", "vllm")
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
@@ -89,7 +105,7 @@ class GatewayManager:
         self.state = "starting"
         try:
             self.process = await asyncio.create_subprocess_exec(
-                "nanobot", "gateway",
+                "nanobot", "gateway", "--verbose",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
@@ -182,16 +198,51 @@ def _collect_secret_values(data, field_name):
     return values
 
 
-def merge_secrets(new_data, existing_data):
-    if isinstance(new_data, dict) and isinstance(existing_data, dict):
-        result = {}
-        for k, v in new_data.items():
-            if k in SECRET_FIELDS and isinstance(v, str) and (v.endswith("***") or v == ""):
-                result[k] = existing_data.get(k, "")
+def merge_config(new_data, existing_data):
+    """Merge the submitted form over the existing config.
+
+    The admin UI only exposes a subset of nanobot's settings. Starting from
+    the existing config keeps fields it does not manage (MCP servers, model
+    presets, proxy settings, advanced channel options, ...) when saving.
+    """
+    if isinstance(new_data, dict):
+        result = dict(existing_data) if isinstance(existing_data, dict) else {}
+        for key, value in new_data.items():
+            existing_value = existing_data.get(key) if isinstance(existing_data, dict) else None
+            if key in SECRET_FIELDS and isinstance(value, str) and (value.endswith("***") or value == ""):
+                result[key] = existing_value if existing_value is not None else ""
+            elif value is None and isinstance(existing_data, dict) and key in existing_data:
+                # The admin form uses null for untouched optional fields.
+                result[key] = existing_value
             else:
-                result[k] = merge_secrets(v, existing_data.get(k, {}))
+                result[key] = merge_config(value, existing_value)
         return result
+    if isinstance(new_data, list):
+        return list(new_data)
     return new_data
+
+
+def normalize_config(data):
+    """Apply nanobot 0.4 migrations that Config.model_validate() does not run."""
+    tools = data.get("tools")
+    if isinstance(tools, dict):
+        exec_cfg = tools.get("exec")
+        if isinstance(exec_cfg, dict):
+            legacy = exec_cfg.pop("restrictToWorkspace", None)
+            if legacy is not None:
+                tools["restrictToWorkspace"] = legacy
+            # 0.4 rejects timeout together with maxRuntime.
+            if "timeout" in exec_cfg and ("maxRuntime" in exec_cfg or "max_runtime" in exec_cfg):
+                exec_cfg.pop("timeout")
+
+    channels = data.get("channels")
+    if isinstance(channels, dict):
+        whatsapp = channels.get("whatsapp")
+        if isinstance(whatsapp, dict):
+            # WhatsApp now uses linked-device pairing instead of a bridge.
+            for legacy in ("bridgeUrl", "bridge_url", "bridgeToken", "bridge_token"):
+                whatsapp.pop(legacy, None)
+    return data
 
 
 async def homepage(request: Request):
@@ -223,6 +274,8 @@ async def api_config_put(request: Request):
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "Config payload must be a JSON object"}, status_code=400)
 
     try:
         restart = body.pop("_restartGateway", False)
@@ -231,7 +284,7 @@ async def api_config_put(request: Request):
             existing_config = load_config()
             existing_data = existing_config.model_dump(by_alias=True)
 
-            merged = merge_secrets(body, existing_data)
+            merged = normalize_config(merge_config(body, existing_data))
 
             try:
                 new_config = Config.model_validate(merged)
@@ -262,19 +315,49 @@ async def api_status(request: Request):
     config = load_config()
     data = config.model_dump()
 
-    providers = {}
-    for name, prov in data["providers"].items():
-        providers[name] = {"configured": bool(prov.get("api_key"))}
+    provider_data = {
+        name: prov
+        for name, prov in data.get("providers", {}).items()
+        if isinstance(prov, dict)
+    }
+    provider_names = list(KNOWN_PROVIDERS)
+    for name, prov in provider_data.items():
+        if name not in provider_names and (prov.get("api_key") or prov.get("api_base")):
+            provider_names.append(name)
+    providers = {
+        name: {
+            "configured": bool(
+                provider_data.get(name, {}).get("api_key")
+                or provider_data.get(name, {}).get("api_base")
+            ),
+        }
+        for name in provider_names
+    }
 
-    channels = {}
-    for name, chan in data["channels"].items():
+    channels = {name: {"enabled": False} for name in KNOWN_CHANNELS}
+    for name, chan in data.get("channels", {}).items():
         if isinstance(chan, dict):
-            channels[name] = {"enabled": chan.get("enabled", False)}
+            channels[name] = {"enabled": bool(chan.get("enabled", False))}
 
-    cron_dir = Path.home() / ".nanobot" / "cron"
+    # nanobot 0.4 stores scheduled jobs in <workspace>/cron/jobs.json and
+    # migrates the legacy <config-dir>/cron/jobs.json location on startup.
     cron_jobs = []
-    if cron_dir.exists():
-        for f in cron_dir.glob("*.json"):
+    workspace_store = config.workspace_path / "cron" / "jobs.json"
+    legacy_store = Path.home() / ".nanobot" / "cron" / "jobs.json"
+    store_file = next(
+        (path for path in (workspace_store, legacy_store) if path.exists()),
+        None,
+    )
+    if store_file is not None:
+        try:
+            store = json.loads(store_file.read_text())
+            if isinstance(store, dict) and isinstance(store.get("jobs"), list):
+                cron_jobs = store["jobs"]
+        except Exception:
+            pass
+    else:
+        # Older releases stored one JSON file per job.
+        for f in (Path.home() / ".nanobot" / "cron").glob("*.json"):
             try:
                 cron_jobs.append(json.loads(f.read_text()))
             except Exception:
@@ -319,10 +402,33 @@ async def api_gateway_restart(request: Request):
     return JSONResponse({"ok": True})
 
 
+def _config_ready(config) -> bool:
+    """Return whether the config has a usable provider (key or local endpoint)."""
+    try:
+        if config.get_api_key():
+            return True
+    except Exception:
+        pass
+    try:
+        data = config.model_dump()
+    except Exception:
+        return False
+    for prov in data.get("providers", {}).values():
+        if isinstance(prov, dict) and (prov.get("api_key") or prov.get("api_base")):
+            return True
+    return False
+
+
 @asynccontextmanager
 async def lifespan(app):
-    config = load_config()
-    if config.get_api_key():
+    try:
+        config = load_config()
+    except Exception as e:
+        message = f"Config load error: {type(e).__name__}: {e}"
+        print(message)
+        gateway.logs.append(message)
+        config = None
+    if config is not None and _config_ready(config):
         asyncio.create_task(gateway.start())
     try:
         yield

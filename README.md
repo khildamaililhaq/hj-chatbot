@@ -1,6 +1,6 @@
 # nanobot Railway Template
 
-One-click deploy [nanobot](https://github.com/nano-bot/nanobot) on [Railway](https://railway.app) with a web-based config UI and status dashboard.
+One-click deploy [nanobot](https://github.com/HKUDS/nanobot) (pinned to **0.4.0**) on [Railway](https://railway.app) with a web-based config UI and status dashboard.
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/template/nanobot)
 
@@ -20,7 +20,7 @@ One-click deploy [nanobot](https://github.com/nano-bot/nanobot) on [Railway](htt
 2. Set the `ADMIN_PASSWORD` environment variable (or a random one will be generated and printed to logs)
 3. Attach a volume mounted at `/data`
 4. Open your app URL — you'll be prompted for credentials (default username: `admin`)
-5. Configure at least one provider API key and hit Save
+5. Configure at least one provider API key, choose the matching provider under **Agent Defaults**, and hit Save
 6. Once setup is complete, remove the public endpoint from your Railway service — the web UI is only needed for initial configuration and nanobot operates entirely through its configured channels (Telegram, WhatsApp, etc.)
 
 ### Run Locally with Docker
@@ -75,4 +75,18 @@ Anthropic, OpenAI, OpenRouter, DeepSeek, Groq, Gemini, Zhipu, vLLM
 
 ## Supported Channels
 
-Telegram, WhatsApp (via bridge), Feishu/Lark
+- **Telegram** — configure the bot token and allowed users in the web UI
+- **Feishu/Lark** — configure the app ID, app secret, and optional encryption/verification keys
+- **WhatsApp** — configure the allow-list and group policy in the web UI, then pair the device once with `nanobot channels login whatsapp` (QR scan). WhatsApp is no longer a bridge process in nanobot 0.4.x.
+
+## Upgrading from older templates
+
+This template installs `nanobot-ai==0.4.0` and pins `mcp<2.0.0`. Older deployments could fail with:
+
+```
+cannot import name 'CacheableResult' from 'mcp.types'
+```
+
+That came from the old litellm-based provider stack being resolved against mcp 2.x. nanobot 0.4.x uses the OpenAI SDK directly and requires mcp 1.x, so a rebuild resolves the conflict. Rebuild the Railway service after pulling this change.
+
+Your existing `/data/.nanobot/config.json` is preserved. After the rebuild, open the admin panel once and save the configuration to write it in the 0.4 schema. If you use OpenRouter, select **OpenRouter** under **Agent Defaults** so provider detection is explicit.

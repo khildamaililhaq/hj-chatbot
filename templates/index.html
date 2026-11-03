@@ -82,6 +82,21 @@
           <div class="bg-white border border-gray-200 dark:bg-gray-900 dark:border-gray-800 rounded-xl p-4">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
+                <label class="block text-xs text-gray-500 mb-1">Provider</label>
+                <select class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        x-model="config.agents.defaults.provider">
+                  <option value="auto">Auto-detect</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="groq">Groq</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="zhipu">Zhipu</option>
+                  <option value="vllm">vLLM</option>
+                </select>
+              </div>
+              <div>
                 <label class="block text-xs text-gray-500 mb-1">Model</label>
                 <input type="text" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                        x-model="config.agents.defaults.model">
@@ -142,16 +157,23 @@
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3" x-show="config.channels.whatsapp.enabled">
                 <div>
-                  <label class="block text-xs text-gray-500 mb-1">Bridge URL</label>
-                  <input type="text" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-                         x-model="config.channels.whatsapp.bridgeUrl" placeholder="ws://localhost:3001">
-                </div>
-                <div>
                   <label class="block text-xs text-gray-500 mb-1">Allowed Numbers (comma-separated)</label>
                   <input type="text" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                          :value="(config.channels.whatsapp.allowFrom || []).join(', ')"
                          @input="config.channels.whatsapp.allowFrom = $event.target.value.split(',').map(s => s.trim()).filter(Boolean)">
                 </div>
+                <div>
+                  <label class="block text-xs text-gray-500 mb-1">Group Policy</label>
+                  <select class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          x-model="config.channels.whatsapp.groupPolicy">
+                    <option value="open">Open</option>
+                    <option value="mention">Mention only</option>
+                  </select>
+                </div>
+                <p class="md:col-span-2 text-xs text-gray-500 dark:text-gray-400">
+                  WhatsApp uses linked-device pairing. After saving, pair it with
+                  <code class="font-mono">nanobot channels login whatsapp</code> (QR scan).
+                </p>
               </div>
             </div>
 
@@ -173,6 +195,14 @@
                   <label class="block text-xs text-gray-500 mb-1">App Secret</label>
                   <input type="password" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                          x-model="config.channels.feishu.appSecret">
+                </div>
+                <div>
+                  <label class="block text-xs text-gray-500 mb-1">Domain</label>
+                  <select class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          x-model="config.channels.feishu.domain">
+                    <option value="feishu">Feishu</option>
+                    <option value="lark">Lark</option>
+                  </select>
                 </div>
                 <div>
                   <label class="block text-xs text-gray-500 mb-1">Encrypt Key</label>
@@ -200,18 +230,42 @@
           <div class="bg-white border border-gray-200 dark:bg-gray-900 dark:border-gray-800 rounded-xl p-4">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label class="block text-xs text-gray-500 mb-1">Brave Search API Key</label>
+                <label class="block text-xs text-gray-500 mb-1">Search Provider</label>
+                <select class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        x-model="config.tools.web.search.provider">
+                  <option value="duckduckgo">DuckDuckGo (no key)</option>
+                  <option value="brave">Brave</option>
+                  <option value="tavily">Tavily</option>
+                  <option value="jina">Jina</option>
+                  <option value="kagi">Kagi</option>
+                  <option value="serper">Serper</option>
+                  <option value="searxng">SearXNG</option>
+                  <option value="deepseek">DeepSeek</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">Search API Key</label>
                 <input type="password" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-                       x-model="config.tools.web.search.apiKey" placeholder="Enter Brave Search API key">
+                       x-model="config.tools.web.search.apiKey" placeholder="Optional for DuckDuckGo">
+              </div>
+              <div x-show="config.tools.web.search.provider === 'searxng'">
+                <label class="block text-xs text-gray-500 mb-1">SearXNG Base URL</label>
+                <input type="text" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                       x-model="config.tools.web.search.baseUrl" placeholder="https://searx.example">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-500 mb-1">Max Search Results</label>
+                <input type="number" min="1" max="10" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                       x-model.number="config.tools.web.search.maxResults">
               </div>
               <div>
                 <label class="block text-xs text-gray-500 mb-1">Exec Timeout (seconds)</label>
                 <input type="number" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-                       x-model.number="config.tools.exec.timeout">
+                       x-model.number="config.tools.exec.maxRuntime">
               </div>
               <div class="flex items-center gap-2">
-                <input type="checkbox" class="rounded bg-gray-100 border-gray-300 dark:bg-gray-800 dark:border-gray-600" x-model="config.tools.exec.restrictToWorkspace">
-                <label class="text-sm text-gray-500 dark:text-gray-400">Restrict exec to workspace</label>
+                <input type="checkbox" class="rounded bg-gray-100 border-gray-300 dark:bg-gray-800 dark:border-gray-600" x-model="config.tools.restrictToWorkspace">
+                <label class="text-sm text-gray-500 dark:text-gray-400">Restrict tools to workspace</label>
               </div>
             </div>
           </div>
@@ -492,24 +546,28 @@
 
     function defaultConfig() {
       return {
-        agents: { defaults: { workspace: '~/.nanobot/workspace', model: 'anthropic/claude-opus-4-5', maxTokens: 8192, temperature: 0.7, maxToolIterations: 20 } },
+        agents: { defaults: { workspace: '~/.nanobot/workspace', model: 'anthropic/claude-opus-4-5', provider: 'auto', maxTokens: 8192, temperature: 0.1, maxToolIterations: 200 } },
         channels: {
-          telegram: { enabled: false, token: '', allowFrom: [], proxy: null },
-          whatsapp: { enabled: false, bridgeUrl: 'ws://localhost:3001', allowFrom: [] },
-          feishu: { enabled: false, appId: '', appSecret: '', encryptKey: '', verificationToken: '', allowFrom: [] },
+          telegram: { enabled: false, token: '', allowFrom: [], useProxy: false },
+          whatsapp: { enabled: false, allowFrom: [], groupPolicy: 'open' },
+          feishu: { enabled: false, appId: '', appSecret: '', encryptKey: '', verificationToken: '', allowFrom: [], domain: 'feishu', groupPolicy: 'mention' },
         },
         providers: {
-          anthropic: { apiKey: '', apiBase: null },
-          openai: { apiKey: '', apiBase: null },
-          openrouter: { apiKey: '', apiBase: null },
-          deepseek: { apiKey: '', apiBase: null },
-          groq: { apiKey: '', apiBase: null },
-          gemini: { apiKey: '', apiBase: null },
-          zhipu: { apiKey: '', apiBase: null },
-          vllm: { apiKey: '', apiBase: null },
+          anthropic: { apiKey: null, apiBase: null },
+          openai: { apiKey: null, apiBase: null },
+          openrouter: { apiKey: null, apiBase: null },
+          deepseek: { apiKey: null, apiBase: null },
+          groq: { apiKey: null, apiBase: null },
+          gemini: { apiKey: null, apiBase: null },
+          zhipu: { apiKey: null, apiBase: null },
+          vllm: { apiKey: null, apiBase: null },
         },
-        gateway: { host: '0.0.0.0', port: 18790 },
-        tools: { web: { search: { apiKey: '', maxResults: 5 } }, exec: { timeout: 60, restrictToWorkspace: false } },
+        gateway: { host: '127.0.0.1', port: 18790 },
+        tools: {
+          web: { search: { provider: 'duckduckgo', apiKey: '', baseUrl: '', maxResults: 5 } },
+          exec: { maxRuntime: 60 },
+          restrictToWorkspace: false,
+        },
       };
     }
 
