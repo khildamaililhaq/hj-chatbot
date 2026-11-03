@@ -43,6 +43,8 @@
     <div class="flex gap-1 mb-6 border-b border-gray-200 dark:border-gray-800">
       <button @click="tab = 'config'" class="px-4 py-2 text-sm font-medium rounded-t-lg transition"
               :class="tab === 'config' ? 'bg-gray-200 text-gray-900 dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'">Configuration</button>
+      <button @click="tab = 'workspace'; ensureWorkspace()" class="px-4 py-2 text-sm font-medium rounded-t-lg transition"
+              :class="tab === 'workspace' ? 'bg-gray-200 text-gray-900 dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'">Workspace</button>
       <button @click="tab = 'status'" class="px-4 py-2 text-sm font-medium rounded-t-lg transition"
               :class="tab === 'status' ? 'bg-gray-200 text-gray-900 dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'">Status</button>
     </div>
@@ -222,6 +224,62 @@
                 </div>
               </div>
             </div>
+
+            <div class="bg-white border border-gray-200 dark:bg-gray-900 dark:border-gray-800 rounded-xl p-4">
+              <div class="flex items-center justify-between mb-3">
+                <div>
+                  <h3 class="font-medium">WebUI (WebSocket)</h3>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">nanobot's browser workbench, separate from this admin panel.</p>
+                </div>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" class="rounded bg-gray-100 border-gray-300 dark:bg-gray-800 dark:border-gray-600" x-model="config.channels.websocket.enabled">
+                  <span class="text-xs text-gray-500 dark:text-gray-400">Enabled</span>
+                </label>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3" x-show="config.channels.websocket.enabled">
+                <div>
+                  <label class="block text-xs text-gray-500 mb-1">Host</label>
+                  <input type="text" list="webui-host-options" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                         x-model="config.channels.websocket.host" placeholder="127.0.0.1">
+                  <datalist id="webui-host-options">
+                    <option value="127.0.0.1">Local only</option>
+                    <option value="0.0.0.0">All interfaces</option>
+                  </datalist>
+                  <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-1">Use 0.0.0.0 to reach it through Railway's public networking.</p>
+                </div>
+                <div>
+                  <label class="block text-xs text-gray-500 mb-1">Port</label>
+                  <input type="number" min="1" max="65535" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                         x-model.number="config.channels.websocket.port">
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs text-gray-500 mb-1">Login Token / Password</label>
+                  <div class="flex gap-2">
+                    <input type="password" class="flex-1 bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                           x-model="config.channels.websocket.tokenIssueSecret" placeholder="Required when host is not localhost">
+                    <button type="button" @click="config.channels.websocket.tokenIssueSecret = generateSecret()"
+                            class="px-3 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-800 dark:hover:bg-gray-700 rounded-lg text-xs font-medium transition whitespace-nowrap">
+                      Generate
+                    </button>
+                  </div>
+                  <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-1">Use this secret in the WebUI login form. Generate a long random value.</p>
+                  <p x-show="webuiNeedsSecret()" class="text-[11px] text-red-600 dark:text-red-400 mt-1">A non-local host needs a token, and "Require a token" must stay enabled.</p>
+                </div>
+                <div class="md:col-span-2 flex items-center gap-2">
+                  <input type="checkbox" class="rounded bg-gray-100 border-gray-300 dark:bg-gray-800 dark:border-gray-600" x-model="config.channels.websocket.websocketRequiresToken">
+                  <label class="text-sm text-gray-500 dark:text-gray-400">Require a token for WebSocket connections</label>
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs text-gray-500 mb-1">Public WebSocket URL (optional)</label>
+                  <input type="text" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                         x-model="config.channels.websocket.publicWsUrl" placeholder="wss://your-public-8765-domain/">
+                  <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-1">Set this when a reverse proxy forwards the public host. The path must match the WebSocket path (default <code class="font-mono">/</code>).</p>
+                </div>
+                <p class="md:col-span-2 text-xs text-gray-500 dark:text-gray-400">
+                  Expose this port in Railway and open the generated URL in a browser. This WebUI grants full agent administration; keep it behind a strong token.
+                </p>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -281,6 +339,72 @@
             <span x-show="!saving">Save Configuration</span>
             <span x-show="saving">Saving...</span>
           </button>
+        </div>
+      </div>
+    </div>
+
+    <div x-show="tab === 'workspace'">
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-semibold">Workspace Files</h2>
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              Markdown instructions nanobot reads at the start of every turn. Saved changes apply to the next message, no restart needed.
+            </p>
+            <p class="text-[11px] font-mono text-gray-400 dark:text-gray-500 mt-1 break-all" x-text="workspace.path"></p>
+          </div>
+          <button @click="reloadDoc()" :disabled="workspace.loading"
+                  class="text-sm px-3 py-1.5 bg-gray-200 hover:bg-gray-300 dark:bg-gray-800 dark:hover:bg-gray-700 rounded-lg transition disabled:opacity-50">
+            Reload file
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-[190px_1fr] gap-4">
+          <div class="bg-white border border-gray-200 dark:bg-gray-900 dark:border-gray-800 rounded-xl p-2 space-y-1 self-start">
+            <template x-for="f in workspace.files" :key="f.name">
+              <button @click="openDoc(f.name)"
+                      class="w-full text-left px-3 py-2 rounded-lg transition"
+                      :class="workspace.current === f.name ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300' : 'hover:bg-gray-100 dark:hover:bg-gray-800'">
+                <span class="block text-sm font-medium" x-text="f.name"></span>
+                <span class="block text-[11px] text-gray-500 dark:text-gray-400"
+                      x-text="f.exists ? formatBytes(f.size) : 'not created yet'"></span>
+              </button>
+            </template>
+          </div>
+
+          <div class="bg-white border border-gray-200 dark:bg-gray-900 dark:border-gray-800 rounded-xl p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 class="font-medium font-mono" x-text="workspace.current"></h3>
+                <p class="text-[11px]"
+                   :class="workspaceDirty() ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400'"
+                   x-text="workspaceDirty() ? 'Unsaved changes' : (workspace.exists ? 'Saved' : 'New file')"></p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] text-gray-400 dark:text-gray-500" x-text="formatBytes(workspaceBytes())"></span>
+                <button @click="revertDoc()" :disabled="!workspaceDirty()"
+                        class="px-3 py-1.5 text-xs bg-gray-200 hover:bg-gray-300 dark:bg-gray-800 dark:hover:bg-gray-700 rounded-lg transition disabled:opacity-40">
+                  Revert
+                </button>
+                <button @click="saveDoc()" :disabled="workspace.saving || !workspaceDirty()"
+                        class="px-4 py-1.5 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-medium transition disabled:opacity-40">
+                  <span x-show="!workspace.saving">Save file</span>
+                  <span x-show="workspace.saving">Saving...</span>
+                </button>
+              </div>
+            </div>
+            <textarea x-model="workspace.content"
+                      @keydown.ctrl.s.prevent="saveDoc()"
+                      @keydown.meta.s.prevent="saveDoc()"
+                      spellcheck="false"
+                      placeholder="This file does not exist yet. Start writing to create it."
+                      class="w-full h-[440px] resize-y bg-gray-100 border border-gray-300 dark:bg-gray-950 dark:border-gray-700 rounded-lg px-3 py-2 font-mono text-[13px] leading-relaxed focus:outline-none focus:ring-1 focus:ring-blue-500"></textarea>
+            <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-2">
+              <span class="font-mono">SOUL.md</span> is the persona, <span class="font-mono">USER.md</span> stores facts about you,
+              <span class="font-mono">AGENTS.md</span> holds project instructions and <span class="font-mono">HEARTBEAT.md</span> the periodic self-check task list.
+              Press Ctrl/Cmd+S to save.
+            </p>
+          </div>
         </div>
       </div>
     </div>
@@ -360,6 +484,7 @@
                 <tr>
                   <th class="text-left px-4 py-2 text-xs text-gray-500 font-medium">Channel</th>
                   <th class="text-left px-4 py-2 text-xs text-gray-500 font-medium">Status</th>
+                  <th class="text-left px-4 py-2 text-xs text-gray-500 font-medium">Address</th>
                 </tr>
               </thead>
               <tbody>
@@ -370,6 +495,14 @@
                       <span class="text-xs px-2 py-0.5 rounded-full"
                             :class="info.enabled ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400' : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-500'"
                             x-text="info.enabled ? 'Enabled' : 'Disabled'"></span>
+                    </td>
+                    <td class="px-4 py-2 text-xs text-gray-500 dark:text-gray-400">
+                      <template x-if="info.address && info.address.startsWith('http')">
+                        <a :href="info.address" target="_blank" rel="noopener" class="text-blue-600 dark:text-blue-400 hover:underline" x-text="info.address"></a>
+                      </template>
+                      <template x-if="info.address && !info.address.startsWith('http')">
+                        <span x-text="info.address"></span>
+                      </template>
                     </td>
                   </tr>
                 </template>
@@ -418,6 +551,10 @@
         logs: [],
         saving: false,
         restartAfterSave: true,
+        workspace: {
+          path: '', files: [], current: 'SOUL.md', content: '', original: '', exists: false,
+          loading: false, saving: false, loaded: false,
+        },
         toast: { show: false, message: '', type: 'success' },
 
         providerList: [
@@ -527,6 +664,118 @@
           setTimeout(() => this.loadStatus(), 2000);
         },
 
+        webuiNeedsSecret() {
+          const ws = this.config.channels?.websocket || {};
+          const host = (ws.host || '127.0.0.1').trim();
+          const local = ['127.0.0.1', 'localhost', '::1'].includes(host);
+          if (local) return false;
+          const hasSecret = !!(ws.tokenIssueSecret || '').trim();
+          return !hasSecret || !ws.websocketRequiresToken;
+        },
+
+        generateSecret() {
+          const bytes = new Uint8Array(24);
+          if (window.crypto && window.crypto.getRandomValues) {
+            window.crypto.getRandomValues(bytes);
+            return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+          }
+          return Array.from({ length: 32 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
+        },
+
+        async ensureWorkspace() {
+          if (this.workspace.loaded) return;
+          this.workspace.loaded = true;
+          await this.refreshWorkspaceFiles();
+          await this.openDoc(this.workspace.current, true);
+        },
+
+        async refreshWorkspaceFiles() {
+          try {
+            const res = await fetch('/api/workspace');
+            if (!res.ok) return;
+            const data = await res.json();
+            this.workspace.path = data.workspace;
+            this.workspace.files = data.files || [];
+          } catch (e) {}
+        },
+
+        async openDoc(name, force = false) {
+          if (!force && name === this.workspace.current) return;
+          if (!force && this.workspaceDirty()) {
+            if (!confirm(`Discard unsaved changes to ${this.workspace.current}?`)) return;
+          }
+          this.workspace.current = name;
+          this.workspace.loading = true;
+          try {
+            const res = await fetch('/api/workspace/' + encodeURIComponent(name));
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+              this.workspace.content = data.content || '';
+              this.workspace.original = data.content || '';
+              this.workspace.exists = !!data.exists;
+            } else {
+              this.showToast(data.error || `Failed to load ${name}`, 'error');
+            }
+          } catch (e) {
+            this.showToast(`Failed to load ${name}`, 'error');
+          }
+          this.workspace.loading = false;
+        },
+
+        async reloadDoc() {
+          if (this.workspaceDirty() && !confirm('Discard unsaved changes?')) return;
+          await this.openDoc(this.workspace.current, true);
+        },
+
+        revertDoc() {
+          if (!this.workspaceDirty()) return;
+          if (!confirm('Revert unsaved changes?')) return;
+          this.workspace.content = this.workspace.original;
+        },
+
+        async saveDoc() {
+          if (!this.workspaceDirty()) return;
+          this.workspace.saving = true;
+          try {
+            const res = await fetch('/api/workspace/' + encodeURIComponent(this.workspace.current), {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content: this.workspace.content }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+              this.workspace.original = this.workspace.content;
+              this.workspace.exists = true;
+              this.showToast(`${this.workspace.current} saved`, 'success');
+              await this.refreshWorkspaceFiles();
+            } else {
+              this.showToast(data.error || `Save failed (${res.status})`, 'error');
+            }
+          } catch (e) {
+            this.showToast('Save failed: ' + e.message, 'error');
+          }
+          this.workspace.saving = false;
+        },
+
+        workspaceDirty() {
+          return this.workspace.content !== this.workspace.original;
+        },
+
+        workspaceBytes() {
+          try {
+            return new TextEncoder().encode(this.workspace.content).length;
+          } catch (e) {
+            return this.workspace.content.length;
+          }
+        },
+
+        formatBytes(n) {
+          if (n == null) return '';
+          if (n < 1024) return `${n} B`;
+          if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+          return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+        },
+
         formatUptime(seconds) {
           if (seconds == null) return '';
           const h = Math.floor(seconds / 3600);
@@ -551,6 +800,7 @@
           telegram: { enabled: false, token: '', allowFrom: [], useProxy: false },
           whatsapp: { enabled: false, allowFrom: [], groupPolicy: 'open' },
           feishu: { enabled: false, appId: '', appSecret: '', encryptKey: '', verificationToken: '', allowFrom: [], domain: 'feishu', groupPolicy: 'mention' },
+          websocket: { enabled: true, host: '127.0.0.1', port: 8765, tokenIssueSecret: '', websocketRequiresToken: true, publicWsUrl: '' },
         },
         providers: {
           anthropic: { apiKey: null, apiBase: null },

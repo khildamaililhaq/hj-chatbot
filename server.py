@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import signal
+import tempfile
 import time
 from collections import deque
 from contextlib import asynccontextmanager
@@ -46,8 +47,17 @@ SECRET_FIELDS = {
     "token_issue_secret",
     "tokenIssueSecret",
 }
-KNOWN_CHANNELS = ("telegram", "whatsapp", "feishu")
+KNOWN_CHANNELS = ("telegram", "whatsapp", "feishu", "websocket")
+# nanobot ships the WebUI/WebSocket channel as always enabled, so an absent
+# config block still means "running".
+CHANNEL_DEFAULTS = {"websocket": True}
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 KNOWN_PROVIDERS = ("anthropic", "openai", "openrouter", "deepseek", "groq", "gemini", "zhipu", "vllm")
+
+# Markdown files nanobot reads from the agent workspace. Editing is restricted to
+# this list so the admin panel can never write outside the workspace.
+WORKSPACE_DOCS = ("SOUL.md", "AGENTS.md", "USER.md", "TOOLS.md", "HEARTBEAT.md")
+MAX_DOC_BYTES = 512 * 1024
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
@@ -168,6 +178,69 @@ class GatewayManager:
 
 gateway = GatewayManager()
 config_lock = asyncio.Lock()
+workspace_lock = asyncio.Lock()
+
+
+def resolve_workspace() -> Path:
+    """Return the agent workspace, falling back to the env-configured path."""
+    try:
+        return load_config().workspace_path
+    except Exception:
+        raw = (
+            os.environ.get("NANOBOT_AGENTS__DEFAULTS__WORKSPACE")
+            or os.environ.get("NANOBOT_WORKSPACE")
+            or str(Path.home() / ".nanobot" / "workspace")
+        )
+        return Path(raw).expanduser()
+
+
+def _doc_path(name: str) -> Path:
+    if name not in WORKSPACE_DOCS:
+        raise ValueError(
+            f"Unknown workspace file {name!r}. Allowed: {', '.join(WORKSPACE_DOCS)}"
+        )
+    return resolve_workspace() / name
+
+
+def _doc_info(path: Path) -> dict:
+    info = {"name": path.name, "exists": path.is_file(), "size": 0, "modified": None}
+    if info["exists"]:
+        try:
+            st = path.stat()
+            info["size"] = st.st_size
+            info["modified"] = int(st.st_mtime)
+        except OSError:
+            pass
+    return info
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write via a temp file + rename so the gateway never reads a partial file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if path.exists():
+            try:
+                os.chmod(tmp, path.stat().st_mode & 0o777)
+            except OSError:
+                pass
+        else:
+            # mkstemp creates 0600; workspace docs are ordinary Markdown files.
+            try:
+                os.chmod(tmp, 0o644)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def mask_secrets(data, _path=""):
@@ -220,6 +293,60 @@ def merge_config(new_data, existing_data):
     if isinstance(new_data, list):
         return list(new_data)
     return new_data
+
+
+def validate_websocket_config(data):
+    """Reject WebUI listener settings that would expose it or fail to start."""
+    channels = data.get("channels")
+    ws = channels.get("websocket") if isinstance(channels, dict) else None
+    if ws is None:
+        return
+    if not isinstance(ws, dict):
+        raise ValueError("channels.websocket must be an object")
+
+    enabled = ws.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("channels.websocket.enabled must be true or false")
+    if not enabled:
+        return
+
+    host = ws.get("host", "127.0.0.1")
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("channels.websocket.host must be a non-empty string")
+    host = host.strip()
+
+    port = ws.get("port", 8765)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("channels.websocket.port must be an integer between 1 and 65535")
+
+    public_ws_url = ws.get("publicWsUrl", ws.get("public_ws_url", ""))
+    if public_ws_url is not None and not isinstance(public_ws_url, str):
+        raise ValueError("channels.websocket.publicWsUrl must be a string")
+
+    requires_token = ws.get(
+        "websocketRequiresToken",
+        ws.get("websocket_requires_token", True),
+    )
+    if not isinstance(requires_token, bool):
+        raise ValueError("channels.websocket.websocketRequiresToken must be true or false")
+
+    static_token = ws.get("token")
+    issue_secret = ws.get("tokenIssueSecret") or ws.get("token_issue_secret")
+    trusted_proxy = ws.get("trustedProxyAuth") or ws.get("trusted_proxy_auth")
+    has_static = isinstance(static_token, str) and bool(static_token.strip())
+    has_issue = isinstance(issue_secret, str) and bool(issue_secret.strip())
+    has_proxy_auth = isinstance(trusted_proxy, dict) and bool(trusted_proxy)
+
+    # nanobot refuses a non-loopback bind without authentication. Requiring it
+    # here gives a clear message instead of a gateway crash loop.
+    if host not in LOOPBACK_HOSTS and not (
+        has_static or has_proxy_auth or (has_issue and requires_token)
+    ):
+        raise ValueError(
+            f"WebUI host {host!r} is reachable from outside the container, so it needs "
+            "a tokenIssueSecret with 'Require a token' enabled (or a static token). "
+            "Use 127.0.0.1 for local-only access."
+        )
 
 
 def normalize_config(data):
@@ -287,6 +414,11 @@ async def api_config_put(request: Request):
             merged = normalize_config(merge_config(body, existing_data))
 
             try:
+                validate_websocket_config(merged)
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+
+            try:
                 new_config = Config.model_validate(merged)
             except Exception as e:
                 err_msg = str(e)
@@ -334,10 +466,27 @@ async def api_status(request: Request):
         for name in provider_names
     }
 
-    channels = {name: {"enabled": False} for name in KNOWN_CHANNELS}
+    channels: dict[str, dict[str, object]] = {
+        name: {"enabled": CHANNEL_DEFAULTS.get(name, False)}
+        for name in KNOWN_CHANNELS
+    }
     for name, chan in data.get("channels", {}).items():
         if isinstance(chan, dict):
             channels[name] = {"enabled": bool(chan.get("enabled", False))}
+
+    if channels.get("websocket", {}).get("enabled"):
+        ws_data = data.get("channels", {}).get("websocket")
+        if not isinstance(ws_data, dict):
+            ws_data = {}
+        public = ws_data.get("publicWsUrl") or ws_data.get("public_ws_url") or ""
+        if public:
+            # publicWsUrl is a ws:// or wss:// endpoint; the browser opens it as HTTP.
+            address = public.replace("wss://", "https://", 1).replace("ws://", "http://", 1)
+        else:
+            host = ws_data.get("host", "127.0.0.1")
+            port = ws_data.get("port", 8765)
+            address = f"{host}:{port}"
+        channels["websocket"]["address"] = address
 
     # nanobot 0.4 stores scheduled jobs in <workspace>/cron/jobs.json and
     # migrates the legacy <config-dir>/cron/jobs.json location on startup.
@@ -376,6 +525,71 @@ async def api_logs(request: Request):
     if auth_err:
         return auth_err
     return JSONResponse({"lines": list(gateway.logs)})
+
+
+async def api_workspace_list(request: Request):
+    auth_err = require_auth(request)
+    if auth_err:
+        return auth_err
+    workspace = resolve_workspace()
+    return JSONResponse({
+        "workspace": str(workspace),
+        "maxBytes": MAX_DOC_BYTES,
+        "files": [_doc_info(workspace / name) for name in WORKSPACE_DOCS],
+    })
+
+
+async def api_workspace_file(request: Request):
+    auth_err = require_auth(request)
+    if auth_err:
+        return auth_err
+
+    try:
+        path = _doc_path(request.path_params.get("name", ""))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+
+    if request.method == "GET":
+        info = _doc_info(path)
+        content = ""
+        if info["exists"]:
+            try:
+                content = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                return JSONResponse(
+                    {"error": f"{path.name} is not valid UTF-8 text"}, status_code=415
+                )
+            except OSError as e:
+                return JSONResponse(
+                    {"error": f"Failed to read {path.name}: {e}"}, status_code=500
+                )
+        return JSONResponse({**info, "path": str(path), "content": content})
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "Payload must be a JSON object"}, status_code=400)
+
+    content = body.get("content")
+    if not isinstance(content, str):
+        return JSONResponse({"error": "content must be a string"}, status_code=400)
+    if len(content.encode("utf-8")) > MAX_DOC_BYTES:
+        return JSONResponse(
+            {"error": f"{path.name} is larger than {MAX_DOC_BYTES // 1024} KiB"},
+            status_code=413,
+        )
+
+    try:
+        async with workspace_lock:
+            _atomic_write_text(path, content)
+    except OSError as e:
+        return JSONResponse(
+            {"error": f"Failed to write {path.name}: {e}"}, status_code=500
+        )
+
+    return JSONResponse({"ok": True, **_doc_info(path), "path": str(path)})
 
 
 async def api_gateway_start(request: Request):
@@ -443,6 +657,8 @@ routes = [
     Route("/api/config", api_config_put, methods=["PUT"]),
     Route("/api/status", api_status),
     Route("/api/logs", api_logs),
+    Route("/api/workspace", api_workspace_list, methods=["GET"]),
+    Route("/api/workspace/{name}", api_workspace_file, methods=["GET", "PUT"]),
     Route("/api/gateway/start", api_gateway_start, methods=["POST"]),
     Route("/api/gateway/stop", api_gateway_stop, methods=["POST"]),
     Route("/api/gateway/restart", api_gateway_restart, methods=["POST"]),
