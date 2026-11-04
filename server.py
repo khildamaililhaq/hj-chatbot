@@ -54,9 +54,17 @@ CHANNEL_DEFAULTS = {"websocket": True}
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 KNOWN_PROVIDERS = ("anthropic", "openai", "openrouter", "deepseek", "groq", "gemini", "zhipu", "vllm")
 
-# Markdown files nanobot reads from the agent workspace. Editing is restricted to
-# this list so the admin panel can never write outside the workspace.
-WORKSPACE_DOCS = ("SOUL.md", "AGENTS.md", "USER.md", "TOOLS.md", "HEARTBEAT.md")
+# Editable workspace files: the Markdown docs nanobot injects into its prompt plus
+# the ERP credential file used by tools/erp.py. Restricting the list keeps the
+# admin panel from writing anywhere else in the workspace.
+WORKSPACE_FILES = (
+    "SOUL.md",
+    "AGENTS.md",
+    "USER.md",
+    "TOOLS.md",
+    "HEARTBEAT.md",
+    "tools/erp.env",
+)
 MAX_DOC_BYTES = 512 * 1024
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -195,15 +203,19 @@ def resolve_workspace() -> Path:
 
 
 def _doc_path(name: str) -> Path:
-    if name not in WORKSPACE_DOCS:
+    if name not in WORKSPACE_FILES:
         raise ValueError(
-            f"Unknown workspace file {name!r}. Allowed: {', '.join(WORKSPACE_DOCS)}"
+            f"Unknown workspace file {name!r}. Allowed: {', '.join(WORKSPACE_FILES)}"
         )
-    return resolve_workspace() / name
+    root = resolve_workspace().resolve()
+    path = (root / name).resolve()
+    if root != path and root not in path.parents:
+        raise ValueError(f"Path escapes the workspace: {name!r}")
+    return path
 
 
-def _doc_info(path: Path) -> dict:
-    info = {"name": path.name, "exists": path.is_file(), "size": 0, "modified": None}
+def _doc_info(path: Path, name: str | None = None) -> dict:
+    info = {"name": name or path.name, "exists": path.is_file(), "size": 0, "modified": None}
     if info["exists"]:
         try:
             st = path.stat()
@@ -535,7 +547,7 @@ async def api_workspace_list(request: Request):
     return JSONResponse({
         "workspace": str(workspace),
         "maxBytes": MAX_DOC_BYTES,
-        "files": [_doc_info(workspace / name) for name in WORKSPACE_DOCS],
+        "files": [_doc_info(workspace / name, name) for name in WORKSPACE_FILES],
     })
 
 
@@ -544,13 +556,14 @@ async def api_workspace_file(request: Request):
     if auth_err:
         return auth_err
 
+    name = request.path_params.get("name", "")
     try:
-        path = _doc_path(request.path_params.get("name", ""))
+        path = _doc_path(name)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
 
     if request.method == "GET":
-        info = _doc_info(path)
+        info = _doc_info(path, name)
         content = ""
         if info["exists"]:
             try:
@@ -589,7 +602,7 @@ async def api_workspace_file(request: Request):
             {"error": f"Failed to write {path.name}: {e}"}, status_code=500
         )
 
-    return JSONResponse({"ok": True, **_doc_info(path), "path": str(path)})
+    return JSONResponse({"ok": True, **_doc_info(path, name), "path": str(path)})
 
 
 async def api_gateway_start(request: Request):
@@ -658,7 +671,7 @@ routes = [
     Route("/api/status", api_status),
     Route("/api/logs", api_logs),
     Route("/api/workspace", api_workspace_list, methods=["GET"]),
-    Route("/api/workspace/{name}", api_workspace_file, methods=["GET", "PUT"]),
+    Route("/api/workspace/{name:path}", api_workspace_file, methods=["GET", "PUT"]),
     Route("/api/gateway/start", api_gateway_start, methods=["POST"]),
     Route("/api/gateway/stop", api_gateway_stop, methods=["POST"]),
     Route("/api/gateway/restart", api_gateway_restart, methods=["POST"]),

@@ -21,6 +21,7 @@ RUN mkdir -p /data/.nanobot
 
 COPY server.py /app/server.py
 COPY templates/ /app/templates/
+COPY seed/ /app/seed/
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh
 

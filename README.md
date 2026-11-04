@@ -41,6 +41,7 @@ Open `http://localhost:8080` and log in with `admin` / `changeme`.
 | `PORT` | `8080` | Web server port |
 | `ADMIN_USERNAME` | `admin` | Basic auth username |
 | `ADMIN_PASSWORD` | *(generated)* | Basic auth password. If unset, a random password is generated and printed to stdout |
+| `SEED_WORKSPACE` | `true` | Seed the Jasmine CS files into the workspace when they do not exist yet |
 
 Nanobot config can also be set via environment variables with the `NANOBOT_` prefix (e.g. `NANOBOT_PROVIDERS__ANTHROPIC__API_KEY`), but the web UI is the recommended way to manage configuration.
 
@@ -90,7 +91,9 @@ These are plain Markdown files in the nanobot workspace on the `/data` volume:
 ├── AGENTS.md      # project instructions injected into every turn
 ├── SOUL.md        # persona and behaviour
 ├── USER.md        # facts about you
+├── TOOLS.md       # tool/API reference (read on demand, not injected)
 ├── HEARTBEAT.md   # optional background check prompt
+├── tools/         # helper scripts and credentials (erp.py, erp.env)
 ├── memory/        # long-term memory and history
 ├── skills/        # custom skills
 ├── cron/          # scheduled jobs
@@ -99,7 +102,70 @@ These are plain Markdown files in the nanobot workspace on the `/data` volume:
 
 Edit them from the **Workspace** tab in the admin panel, with `railway run` / `railway shell` (`vi /data/.nanobot/workspace/SOUL.md`), a volume mount, or the nanobot WebUI file preview. `SOUL.md` and `USER.md` always come from this workspace; a project selected inside the WebUI only supplies its own `AGENTS.md`.
 
-The admin editor is limited to `SOUL.md`, `AGENTS.md`, `USER.md`, `TOOLS.md`, and `HEARTBEAT.md`, so it can never write outside the workspace. Writes are atomic (temp file + rename), capped at 512 KiB, and apply to the next turn — the gateway does not need a restart.
+The admin editor is limited to `SOUL.md`, `AGENTS.md`, `USER.md`, `TOOLS.md`, `HEARTBEAT.md`, and `tools/erp.env`, so it can never write outside the workspace. Writes are atomic (temp file + rename), capped at 512 KiB, and apply to the next turn — the gateway does not need a restart.
+
+`TOOLS.md` is **not** injected into the prompt automatically (nanobot only injects `AGENTS.md`, `SOUL.md`, and `USER.md`). `AGENTS.md` tells the agent to read it before touching the ERP, which keeps the per-turn prompt small.
+
+## Jasmine CS (seeded on first boot)
+
+`start.sh` seeds `seed/workspace/` into the volume when the target file does not exist yet, so a fresh deploy already has a working CS agent named **Jasmine**:
+
+| File | Role |
+|------|------|
+| `SOUL.md` | Jasmine's voice: warm, brief, honest, no invented promises |
+| `AGENTS.md` | Playbooks: prospect → educate → persuade → register → order → complain, plus escalation rules |
+| `USER.md` | Business profile (brand, products, who the agent talks to) |
+| `TOOLS.md` | ERP API reference and exact helper commands |
+| `tools/erp.py` | CLI wrapper for the ERP API (stdlib only, no dependencies) |
+| `tools/erp.env.example` | Template for the ERP base URL and token |
+
+Nothing is overwritten: once a file exists, your edits from the admin panel or the WebUI win. Set `SEED_WORKSPACE=false` to skip seeding entirely.
+
+### Connect the ERP
+
+1. Open **Workspace → `tools/erp.env`** and fill in:
+
+   ```
+   OPENCLAW_BASE_URL=https://erp.your-domain.co
+   OPENCLAW_TOKEN=your-openclaw-token
+   OPENCLAW_PARENT_TENANT_ID=1
+   OPENCLAW_TIMEOUT=30
+   ```
+
+   `OPENCLAW_BASE_URL` is the host only — the helper appends `/api/v3/...`. `OPENCLAW_PARENT_TENANT_ID` is the factory ID used when registering resellers; leave it empty if the agent should always ask.
+2. Save. No restart needed: the helper reads the file on every call.
+3. Verify from the admin panel's log view or `railway shell`:
+
+   ```bash
+   python /data/.nanobot/workspace/tools/erp.py doctor
+   ```
+
+   A healthy result reports the base URL, `"token": "terisi"`, and `probe_status: 200`.
+
+### How the agent calls the ERP
+
+Through the built-in `exec` tool, for example:
+
+```bash
+python /data/.nanobot/workspace/tools/erp.py catalog --phone 08123456789
+python /data/.nanobot/workspace/tools/erp.py check --phone 08123456789
+python /data/.nanobot/workspace/tools/erp.py policy --phone 08123456789
+python /data/.nanobot/workspace/tools/erp.py quote --phone 08123456789 --items "12:3,15:1"
+python /data/.nanobot/workspace/tools/erp.py order-create --phone 08123456789 --items "12:3,15:1"
+```
+
+Each call prints one JSON line (`{"ok": true, "status": 200, "data": ...}`) and exits `0` on success, `1` on API/network errors, `2` when configuration is missing. The token is never printed.
+
+The helper reads `tools/erp.env` directly, so it works even though nanobot gives the shell a minimal environment. If you prefer env vars, set `OPENCLAW_*` on the service **and** add them to `tools.exec.allowedEnvKeys` — otherwise the exec tool will not pass them through.
+
+### Things worth knowing
+
+- Prices come only from `product_catalog`; the agent is instructed never to invent discounts, shipping, or MOQ.
+- Policy questions (MOQ, shipping, discount, payment term, returns) are answered **only** from `GET /api/v3/sales_policy`, and every order is preceded by `POST /api/v3/product_purchase_orders/quote`. If the API returns `escalation_required: true` or `policy: null`, the agent escalates instead of guessing.
+- The helper assumes the quote endpoint accepts the same body as order creation (`reseller_phone_number`, `items`, `payment_method`, `delivery_method`, optional `pick_time`). Adjust `tools/erp.py` if your API differs.
+- Registration requires a `parent_tenant_id`, and the API has no endpoint to list factories. Configure a default above or the agent will ask.
+- `tools/erp.env` sits inside the workspace, so it is readable by the agent. `AGENTS.md` forbids opening it. The admin panel is the access boundary for the file.
+- The ERP host must be reachable from the container; private ERP installs need a public host or a tunnel.
 
 ## API Endpoints
 
@@ -111,8 +177,8 @@ The admin editor is limited to `SOUL.md`, `AGENTS.md`, `USER.md`, `TOOLS.md`, an
 | `PUT` | `/api/config` | Yes | Save config |
 | `GET` | `/api/status` | Yes | Gateway, provider, channel status |
 | `GET` | `/api/logs` | Yes | Recent gateway log lines |
-| `GET` | `/api/workspace` | Yes | List workspace Markdown files |
-| `GET` | `/api/workspace/{name}` | Yes | Read one workspace file |
+| `GET` | `/api/workspace` | Yes | List editable workspace files |
+| `GET` | `/api/workspace/{name}` | Yes | Read one workspace file (supports `tools/erp.env`) |
 | `PUT` | `/api/workspace/{name}` | Yes | Write one workspace file |
 | `POST` | `/api/gateway/start` | Yes | Start gateway |
 | `POST` | `/api/gateway/stop` | Yes | Stop gateway |

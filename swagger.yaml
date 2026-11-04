@@ -1,0 +1,571 @@
+---
+openapi: 3.0.1
+info:
+  title: API V3 — OpenClaw AI Integration
+  version: v3
+  description: Endpoints designed specifically for AI agent integrations (e.g., OpenClaw).
+    Responses and payloads are flat and AI-friendly.
+paths:
+  "/api/v3/product_catalog":
+    get:
+      summary: List Product Catalog
+      tags:
+      - Products
+      security:
+      - token_auth: []
+      parameters:
+      - name: reseller_phone_number
+        in: query
+        description: Phone number of the reseller to get their factory catalog
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  products:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        product_id:
+                          type: integer
+                        name:
+                          type: string
+                        sku:
+                          type: string
+                        description:
+                          type: string
+                          nullable: true
+                        base_price:
+                          type: number
+                        category:
+                          type: string
+  "/api/v3/reseller_check_registration":
+    get:
+      summary: Check Reseller Registration
+      tags:
+      - Resellers
+      security:
+      - token_auth: []
+      parameters:
+      - name: phone_number
+        in: query
+        description: Phone number of the reseller
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  is_registered:
+                    type: boolean
+                  reseller:
+                    type: object
+                    nullable: true
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                      phone_number:
+                        type: string
+                      tenant_id:
+                        type: integer
+                        nullable: true
+                      tenant_name:
+                        type: string
+                        nullable: true
+                      total_outstanding_debt:
+                        type: number
+                      status:
+                        type: string
+                  message:
+                    type: string
+                    nullable: true
+  "/api/v3/reseller_registration":
+    post:
+      summary: Register a New Reseller
+      tags:
+      - Resellers
+      security:
+      - token_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: created
+        '422':
+          description: unprocessable entity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                username:
+                  type: string
+                phone_number:
+                  type: string
+                address:
+                  type: string
+                parent_tenant_id:
+                  type: integer
+                  description: ID of the Factory (Parent Tenant)
+              required:
+              - name
+              - email
+              - username
+              - phone_number
+              - parent_tenant_id
+  "/api/v3/reseller_update":
+    put:
+      summary: Update Reseller Profile
+      tags:
+      - Resellers
+      security:
+      - token_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: successful
+        '422':
+          description: unprocessable entity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone_number:
+                  type: string
+                  description: Phone number of the reseller to update
+                email:
+                  type: string
+                  nullable: true
+                address:
+                  type: string
+                  nullable: true
+                parent_tenant_id:
+                  type: integer
+                  nullable: true
+                  description: ID of the Factory (Parent Tenant)
+              required:
+              - phone_number
+  "/api/v3/product_purchase_orders":
+    get:
+      summary: List Product Purchase Orders
+      tags:
+      - Purchase Orders
+      security:
+      - token_auth: []
+      parameters:
+      - name: reseller_phone_number
+        in: query
+        description: Phone number of the reseller to list orders for
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  orders:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        order_id:
+                          type: integer
+                        order_number:
+                          type: string
+                        status:
+                          type: string
+                        total_price:
+                          type: number
+                        created_at:
+                          type: string
+                          format: date-time
+                        payment_method:
+                          type: string
+                          nullable: true
+                        delivery_method:
+                          type: string
+                          nullable: true
+                        items_count:
+                          type: integer
+    post:
+      summary: Create and Publish Product Purchase Order
+      tags:
+      - Purchase Orders
+      security:
+      - token_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: created
+        '422':
+          description: unprocessable entity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reseller_phone_number:
+                  type: string
+                  description: Phone number of the reseller making the order
+                payment_method:
+                  type: string
+                  default: cash
+                delivery_method:
+                  type: string
+                  default: pickup
+                pick_time:
+                  type: string
+                  format: date-time
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      product_id:
+                        type: integer
+                      quantity:
+                        type: integer
+                    required:
+                    - product_id
+                    - quantity
+              required:
+              - reseller_phone_number
+              - items
+  "/api/v3/product_purchase_orders/{id}":
+    put:
+      summary: Update Product Purchase Order
+      tags:
+      - Purchase Orders
+      security:
+      - token_auth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: successful
+        '422':
+          description: unprocessable entity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reseller_phone_number:
+                  type: string
+                  description: Phone number of the reseller making the update
+                payment_method:
+                  type: string
+                delivery_method:
+                  type: string
+                pick_time:
+                  type: string
+                  format: date-time
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      product_id:
+                        type: integer
+                      quantity:
+                        type: integer
+              required:
+              - reseller_phone_number
+  "/api/v3/complaints":
+    post:
+      summary: Submit a Complaint
+      tags:
+      - Complaints
+      security:
+      - token_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: created
+        '422':
+          description: unprocessable entity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reseller_phone_number:
+                  type: string
+                  description: Phone number of the reseller submitting the complaint
+                title:
+                  type: string
+                description:
+                  type: string
+              required:
+              - reseller_phone_number
+              - title
+              - description
+  "/api/v3/sales_policy":
+    get:
+      summary: Get Sales Policy
+      tags:
+      - Sales Policies
+      security:
+      - token_auth: []
+      parameters:
+      - name: reseller_phone_number
+        in: query
+        description: Phone number of the reseller
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  escalation_required:
+                    type: boolean
+                  policy:
+                    type: object
+                    nullable: true
+                    properties:
+                      tenant_id:
+                        type: integer
+                      tenant_name:
+                        type: string
+                      effective_from:
+                        type: string
+                        format: date
+                      effective_to:
+                        type: string
+                        format: date
+                        nullable: true
+                      moq:
+                        type: object
+                        properties:
+                          enabled:
+                            type: boolean
+                          basis:
+                            type: string
+                            nullable: true
+                          value:
+                            type: number
+                          description:
+                            type: string
+                            nullable: true
+                      shipping:
+                        type: object
+                        properties:
+                          mode:
+                            type: string
+                          flat_cost:
+                            type: number
+                          free_min_amount:
+                            type: number
+                            nullable: true
+                          description:
+                            type: string
+                      discount:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                          value:
+                            type: number
+                          conditions:
+                            type: string
+                            nullable: true
+                          description:
+                            type: string
+                            nullable: true
+                          applied_automatically:
+                            type: boolean
+                      payment_term:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                          days:
+                            type: integer
+                      return:
+                        type: object
+                        properties:
+                          allowed:
+                            type: boolean
+                          window_days:
+                            type: integer
+                          method:
+                            type: string
+                          conditions:
+                            type: string
+                            nullable: true
+                      notes:
+                        type: string
+                        nullable: true
+                      updated_at:
+                        type: string
+                        format: date-time
+        '422':
+          description: unprocessable entity
+  "/api/v3/product_purchase_orders/quote":
+    post:
+      summary: Quote Product Purchase Order
+      tags:
+      - Purchase Orders
+      security:
+      - token_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  valid:
+                    type: boolean
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                  line_items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        product_id:
+                          type: integer
+                        name:
+                          type: string
+                        sku:
+                          type: string
+                        quantity:
+                          type: integer
+                        unit_price:
+                          type: number
+                        line_total:
+                          type: number
+                  summary:
+                    type: object
+                    properties:
+                      subtotal:
+                        type: number
+                      total_quantity:
+                        type: integer
+                      shipping_amount:
+                        type: number
+                        nullable: true
+                      shipping_known:
+                        type: boolean
+                      estimated_total:
+                        type: number
+                  moq:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      basis:
+                        type: string
+                        nullable: true
+                      value:
+                        type: number
+                        nullable: true
+                      met:
+                        type: boolean
+                      description:
+                        type: string
+                        nullable: true
+                  discount:
+                    type: object
+                  payment_term:
+                    type: object
+                  return_policy:
+                    type: object
+                  policy:
+                    type: object
+                    nullable: true
+        '422':
+          description: unprocessable entity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reseller_phone_number:
+                  type: string
+                payment_method:
+                  type: string
+                  default: cash
+                delivery_method:
+                  type: string
+                  default: pickup
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      product_id:
+                        type: integer
+                      quantity:
+                        type: integer
+                    required:
+                    - product_id
+                    - quantity
+              required:
+              - reseller_phone_number
+              - items
+servers:
+- url: http://localhost:3000
+  description: Local development server
+- url: https://{defaultHost}
+  variables:
+    defaultHost:
+      default: www.example.com
+      description: Production server
+components:
+  securitySchemes:
+    token_auth:
+      type: apiKey
+      name: openclaw_token
+      in: query
+      description: Static token for OpenClaw integration.

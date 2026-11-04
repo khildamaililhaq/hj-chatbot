@@ -349,7 +349,7 @@
           <div>
             <h2 class="text-lg font-semibold">Workspace Files</h2>
             <p class="text-xs text-gray-500 dark:text-gray-400">
-              Markdown instructions nanobot reads at the start of every turn. Saved changes apply to the next message, no restart needed.
+              Markdown instructions nanobot reads at the start of every turn, plus the ERP credential file.
             </p>
             <p class="text-[11px] font-mono text-gray-400 dark:text-gray-500 mt-1 break-all" x-text="workspace.path"></p>
           </div>
@@ -402,6 +402,7 @@
             <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-2">
               <span class="font-mono">SOUL.md</span> is the persona, <span class="font-mono">USER.md</span> stores facts about you,
               <span class="font-mono">AGENTS.md</span> holds project instructions and <span class="font-mono">HEARTBEAT.md</span> the periodic self-check task list.
+              <span class="font-mono">tools/erp.env</span> holds the ERP base URL and token used by <span class="font-mono">tools/erp.py</span>.
               Press Ctrl/Cmd+S to save.
             </p>
           </div>
