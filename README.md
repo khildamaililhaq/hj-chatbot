@@ -162,8 +162,9 @@ The helper reads `tools/erp.env` directly, so it works even though nanobot gives
 
 - Prices come only from `product_catalog`; the agent is instructed never to invent discounts, shipping, or MOQ.
 - Policy questions (MOQ, shipping, discount, payment term, returns) are answered **only** from `GET /api/v3/sales_policy`, and every order is preceded by `POST /api/v3/product_purchase_orders/quote`. If the API returns `escalation_required: true` or `policy: null`, the agent escalates instead of guessing.
-- The helper assumes the quote endpoint accepts the same body as order creation (`reseller_phone_number`, `items`, `payment_method`, `delivery_method`, optional `pick_time`). Adjust `tools/erp.py` if your API differs.
+- The helper assumes the quote endpoint accepts the same body as order creation (`reseller_phone_number`, `items`, `payment_method`, `delivery_method`) — matching `swagger.yaml`. `pick_time` is only sent for `order-create`/`order-update`.
 - Registration requires a `parent_tenant_id`, and the API has no endpoint to list factories. Configure a default above or the agent will ask.
+- A phone number is the reseller identity. If registration returns `422` with `PHONE_ALREADY_REGISTERED`, the helper passes the machine-readable `code` and the existing `reseller` through (`details`), and the agent is instructed to continue with that account instead of registering again.
 - `tools/erp.env` sits inside the workspace, so it is readable by the agent. `AGENTS.md` forbids opening it. The admin panel is the access boundary for the file.
 - The ERP host must be reachable from the container; private ERP installs need a public host or a tunnel.
 

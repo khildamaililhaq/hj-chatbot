@@ -4,9 +4,12 @@
 Every command prints a single JSON line:
 
     {"ok": true,  "status": 200, "data": {...}}
-    {"ok": false, "status": 422, "error": "..."}
+    {"ok": false, "status": 422, "error": "...", "code": "...", "details": {...}}
 
 Exit codes: 0 success, 1 API/network error, 2 missing configuration.
+
+`code` and `details` are kept on errors so the agent can branch on machine-readable
+codes such as `PHONE_ALREADY_REGISTERED` instead of only reading a message.
 
 Configuration lives in `tools/erp.env` next to this file:
 
@@ -90,18 +93,36 @@ def parse_items(spec: str) -> list[dict[str, int]]:
     return items
 
 
-def error_message(raw: bytes) -> str:
+def error_payload(raw: bytes) -> dict:
+    """Turn an error response into a structured payload the agent can act on."""
     text = raw.decode("utf-8", "replace").strip()
+    result: dict = {"error": text[:300] or "tidak ada pesan dari server"}
     try:
         payload = json.loads(text)
     except ValueError:
-        return text[:300] or "tidak ada pesan dari server"
-    if isinstance(payload, dict):
-        for key in ("message", "error", "detail", "errors"):
-            value = payload.get(key)
-            if value:
-                return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return json.dumps(payload, ensure_ascii=False)[:300]
+        return result
+
+    if not isinstance(payload, dict):
+        result["details"] = payload
+        return result
+
+    message = payload.get("message") or payload.get("error") or payload.get("detail")
+    errors = payload.get("errors")
+    code = payload.get("code")
+
+    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+        if not code:
+            code = errors[0].get("code")
+        if not message:
+            message = errors[0].get("message")
+
+    if isinstance(message, str) and message:
+        result["error"] = message
+    if isinstance(code, str) and code:
+        result["code"] = code
+
+    result["details"] = payload
+    return result
 
 
 def api(
@@ -146,7 +167,7 @@ def api(
         return {
             "ok": False,
             "status": exc.code,
-            "error": error_message(exc.read()),
+            **error_payload(exc.read()),
         }, 1
     except urllib.error.URLError as exc:
         return {"ok": False, "error": f"tidak bisa menghubungi ERP: {exc.reason}"}, 1
@@ -271,19 +292,17 @@ def run(args: argparse.Namespace, cfg: dict[str, str]) -> tuple[dict, int]:
             items = parse_items(args.items)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}, 2
-        body = {
-            "reseller_phone_number": ph(phone),
-            "payment_method": args.payment,
-            "delivery_method": args.delivery,
-            "items": items,
-        }
-        if args.pick_time:
-            body["pick_time"] = args.pick_time
+        # The quote endpoint accepts no pick_time; that belongs to order-create.
         return api(
             cfg,
             "POST",
             "/api/v3/product_purchase_orders/quote",
-            body=body,
+            body={
+                "reseller_phone_number": ph(phone),
+                "payment_method": args.payment,
+                "delivery_method": args.delivery,
+                "items": items,
+            },
         )
 
     if args.command == "order-update":
@@ -414,7 +433,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--items", required=True, help='format "12:3,15:1"')
     p.add_argument("--payment", default="cash")
     p.add_argument("--delivery", default="pickup")
-    p.add_argument("--pick-time")
 
     sub.add_parser("doctor", parents=[common], help="cek konfigurasi & koneksi")
 

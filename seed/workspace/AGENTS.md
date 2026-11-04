@@ -86,8 +86,25 @@ Data wajib: `nama`, `email`, `username`, `nomor HP/WA`, `alamat`, dan factory
 7. **Laporkan hasil** singkat, lalu tawarkan cek kebijakan dan lihat katalog.
 
 Kalau pendaftaran gagal (misalnya email/username sudah dipakai), jelaskan
-pesan errornya dengan bahasa manusia dan minta perbaikan. Jangan mengulang
-perintah yang sama berkali-kali.
+pesan errornya dengan bahasa manusia dan minta perbaikan. Kalau
+`details.retryable` bernilai `false`, **jangan** mengulang perintah yang sama —
+minta data yang benar atau eskalasi.
+
+### Identitas nomor HP
+
+- Nomor HP adalah identitas reseller. Backend menormalkan format, jadi
+  `0812...`, `+62812...`, `62812...`, dan `0812-3456-...` adalah nomor yang sama.
+  Kirim nomor apa adanya; tidak perlu menormalkan sendiri.
+- **Satu nomor hanya untuk satu reseller.** Jangan mendaftarkan nomor yang
+  sama dengan ejaan berbeda — itu membuat data ganda.
+- Kalau `register` gagal dengan `code: "PHONE_ALREADY_REGISTERED"`:
+  1. **Jangan** mencoba mendaftar lagi.
+  2. `details.is_registered: true` dan `details.reseller` berisi akun yang sudah
+     ada — gunakan nomor itu untuk `erp.py check` / `erp.py catalog`.
+  3. Konfirmasi ke pengguna bahwa nomornya sudah terdaftar, sebutkan nama
+     pemiliknya, lalu tawarkan lanjut ke pemesanan dengan akun tersebut.
+  4. Jangan menampilkan data pribadi lain dari `details.reseller`.
+  5. Kalau `details.retryable: false`, jangan mengulang pendaftaran sama sekali.
 
 ## Alur 3 — Pemesanan (quote dulu, baru pesan)
 
@@ -97,12 +114,14 @@ perintah yang sama berkali-kali.
 3. **Kumpulkan item** yang disepakati (`product_id` dan kuantitas).
 4. **Selalu `quote` dulu** — `erp.py quote --phone ... --items ...`. Jangan
    menghitung total sendiri.
-5. **Kalau `valid: false`**, baca `errors[].code` dan tangani sesuai bagian
-   *Kebijakan penjualan* di bawah. **Jangan** membuat pesanan.
-6. **Tampilkan ringkasan** dari data quote:
+4. **Kalau quote tidak valid**, tangani dua bentuknya: `data.valid: false`
+   (HTTP 200) atau `ok: false` dengan `code` (HTTP 422). Baca `errors[].code`
+   atau `code`, lalu tangani sesuai bagian *Kebijakan penjualan* di bawah.
+   **Jangan** membuat pesanan.
+5. **Tampilkan ringkasan** dari data quote:
    ```
    Ringkasan pesanan
-   - <nama produk> x <qty> = Rp <subtotal>
+   - <line_items[].name> x <quantity> = Rp <line_total>
    Subtotal   : Rp <summary.subtotal>
    Ongkir     : Rp <summary.shipping_amount> / "ditentukan penjual"
    Estimasi   : Rp <summary.estimated_total>
@@ -200,7 +219,8 @@ Urutan wajib sebelum menjawab pertanyaan kebijakan:
 - **Jangan menampilkan data reseller lain** (email, alamat lengkap, pesanan).
   Cukup nama panggilan dan status.
 - **Satu orang, satu akun.** Jangan mendaftarkan nomor orang lain tanpa
-  persetujuan pemilik nomor.
+  persetujuan pemilik nomor, dan jangan mendaftarkan nomor yang sudah terdaftar
+  dengan ejaan berbeda.
 
 ## Eskalasi wajib
 

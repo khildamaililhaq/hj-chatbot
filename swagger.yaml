@@ -103,11 +103,52 @@ paths:
       security:
       - token_auth: []
       parameters: []
+      description: Pendaftaran reseller baru. Nomor HP dinormalisasi, sehingga 0812...,
+        +62812..., dan 62812... dianggap sama, dan satu nomor hanya boleh dipakai
+        satu reseller. Jika nomor sudah terdaftar, respons 422 berisi code PHONE_ALREADY_REGISTERED
+        beserta data reseller yang sudah ada.
       responses:
         '201':
           description: created
         '422':
-          description: unprocessable entity
+          description: validation failed or phone number already registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    nullable: true
+                    example: PHONE_ALREADY_REGISTERED
+                  retryable:
+                    type: boolean
+                    nullable: true
+                  is_registered:
+                    type: boolean
+                    nullable: true
+                  reseller:
+                    type: object
+                    nullable: true
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                      phone_number:
+                        type: string
+                      tenant_id:
+                        type: integer
+                        nullable: true
+                      tenant_name:
+                        type: string
+                        nullable: true
+                  errors:
+                    type: array
+                    items:
+                      type: string
       requestBody:
         content:
           application/json:
@@ -226,7 +267,36 @@ paths:
         '201':
           description: created
         '422':
-          description: unprocessable entity
+          description: validation failed (e.g. MOQ not met or product not in catalog)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    example: MOQ_NOT_MET
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code:
+                          type: string
+                        message:
+                          type: string
+                        product_id:
+                          type: integer
+                          nullable: true
+                  details:
+                    type: object
+                    properties:
+                      summary:
+                        type: object
+                      moq:
+                        type: object
       requestBody:
         content:
           application/json:
@@ -524,7 +594,36 @@ paths:
                     type: object
                     nullable: true
         '422':
-          description: unprocessable entity
+          description: validation failed (e.g. product not in catalog or MOQ not met)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    example: PRODUCT_NOT_IN_CATALOG
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code:
+                          type: string
+                        message:
+                          type: string
+                        product_id:
+                          type: integer
+                          nullable: true
+                  details:
+                    type: object
+                    properties:
+                      summary:
+                        type: object
+                      moq:
+                        type: object
       requestBody:
         content:
           application/json:

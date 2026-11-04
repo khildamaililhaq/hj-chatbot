@@ -11,8 +11,13 @@ Output selalu JSON satu baris:
 
 ```json
 {"ok": true, "status": 200, "data": { ... }}
-{"ok": false, "status": 422, "error": "pesan dari server"}
+{"ok": false, "status": 422, "error": "pesan dari server", "code": "PHONE_ALREADY_REGISTERED", "details": { ... }}
 ```
+
+Saat gagal, `error` adalah pesan yang bisa dijelaskan ke orang, `code` (kalau
+ada) adalah kode mesin yang harus dibaca untuk menentukan tindakan, dan
+`details` berisi body respons asli — misalnya `details.reseller` pada kasus
+nomor yang sudah terdaftar.
 
 Kode keluar: `0` sukses, `1` error HTTP/API, `2` konfigurasi belum lengkap.
 Kalau `ok: false`, sampaikan `error` dengan bahasa manusia — jangan tampilkan
@@ -42,14 +47,15 @@ kalau ada error yang tidak jelas.
 
 ## Format nomor telepon
 
-Semua perintah menerima nomor apa adanya, lalu menormalkannya ke format lokal
-`08xxxxxxxxxx` (spasi/strip dibuang, `+62` dan `62` diubah ke `0`).
-Kalau nomor yang diberikan mengandung spasi atau tanda `+`, bungkus dengan tanda
-kutip: `--phone "+62 812-3456-789"`.
+Backend menormalkan sendiri semua format: `0812...`, `+62812...`, `62812...`,
+dan `0812-3456-...` dianggap nomor yang sama. Jadi nomor boleh dikirim apa
+adanya.
 
-Kalau hasil pencarian "tidak terdaftar" padahal menurut pelanggan seharusnya
-terdaftar, coba ulang dengan `--raw-phone` agar nomor dikirim persis seperti
-yang diberikan.
+Helper juga menormalkan ke `08xxxxxxxxxx` sebagai kenyamanan (spasi/strip
+dibuang, `+62` dan `62` diubah ke `0`). Kalau nomor yang diberikan mengandung
+spasi atau tanda `+`, bungkus dengan tanda kutip:
+`--phone "+62 812-3456-789"`. Pakai `--raw-phone` kalau ingin nomor dikirim
+persis seperti yang diberikan.
 
 ## Perintah
 
@@ -91,27 +97,37 @@ diskon, termin, atau retur. Bentuk respons:
 
 ```json
 {
+  "message": "ok",
   "escalation_required": false,
   "policy": {
+    "tenant_id": 3,
     "tenant_name": "HJ Cabang A",
     "effective_from": "2026-01-01",
-    "moq": { "enabled": true, "amount": 500000, "description": "Minimal pembelian Rp500.000" },
-    "shipping": { "mode": "flat", "flat_cost": 15000, "free_min_amount": 1000000 },
-    "discount": { "applied_automatically": false, "type": "none", "value": 0, "conditions": null },
+    "effective_to": null,
+    "moq": { "enabled": true, "basis": "amount", "value": 500000, "description": "Minimal pembelian Rp500.000" },
+    "shipping": { "mode": "flat", "flat_cost": 15000, "free_min_amount": 1000000, "description": "..." },
+    "discount": { "type": "none", "value": 0, "conditions": null, "description": null, "applied_automatically": false },
     "payment_term": { "type": "net", "days": 14 },
-    "return": { "allowed": true, "window_days": 3, "method": "komplain", "conditions": "kemasan tidak rusak" }
+    "return": { "allowed": true, "window_days": 3, "method": "komplain", "conditions": "kemasan tidak rusak" },
+    "notes": null,
+    "updated_at": "2026-01-01T08:00:00+07:00"
   }
 }
 ```
 
 - `escalation_required: true` atau `policy: null` → **jangan menjawab angkanya**,
   eskalasi ke tim HJ.
+- `moq.basis` menjelaskan satuan `moq.value` (mis. nominal rupiah atau jumlah).
+  **Kutip `moq.description`** untuk pelanggan, jangan merangkai angka sendiri.
 - `shipping.mode` hanya tiga nilai: `pickup_free`, `flat`, `seller_determined`.
+  `shipping.description` boleh dikutip apa adanya.
 - `discount.type: none` = tidak ada diskon. Nilai lain sebutkan apa adanya
   sebagai informasi, tanpa menjanjikan total akhir.
 - `payment_term.type`: `cod`, `prepaid`, atau `net` (+ `days`).
 - `return.allowed` menentukan boleh/tidaknya retur.
-- Selalu sebutkan cakupan: `policy.tenant_name` dan `policy.effective_from`.
+- `policy.notes` (kalau ada) boleh disampaikan sebagai catatan tambahan.
+- Selalu sebutkan cakupan: `policy.tenant_name` dan `policy.effective_from`,
+  plus `effective_to` kalau tidak `null`.
 
 ### `quote` — estimasi total sebelum membuat pesanan
 
@@ -122,27 +138,44 @@ python .../erp.py quote --phone 08123456789 --items "12:3,15:1" \
 
 `POST /api/v3/product_purchase_orders/quote`
 
-Body sama dengan `order-create` (`reseller_phone_number`, `items`,
-`payment_method`, `delivery_method`, opsional `pick_time`). Respons:
+Body: `reseller_phone_number`, `items`, `payment_method`, `delivery_method`.
+**Tidak ada `pick_time` di quote** — itu hanya untuk `order-create`/`order-update`.
+
+Respons sukses (`200`):
 
 ```json
 {
+  "message": "ok",
   "valid": false,
-  "errors": [{ "code": "MOQ_NOT_MET", "message": "..." }],
-  "moq": { "met": false, "description": "Minimal pembelian Rp500.000" },
+  "errors": [{ "code": "MOQ_NOT_MET", "message": "...", "product_id": null }],
+  "line_items": [
+    { "product_id": 12, "name": "Teh Tarik Indonesia", "sku": "TTI-01",
+      "quantity": 8, "unit_price": 25000, "line_total": 200000 }
+  ],
   "summary": {
     "subtotal": 320000,
-    "shipping_known": false,
+    "total_quantity": 12,
     "shipping_amount": null,
+    "shipping_known": false,
     "estimated_total": 320000
   },
-  "payment_term": { "type": "net", "days": 14 }
+  "moq": { "enabled": true, "basis": "amount", "value": 500000, "met": false, "description": "Minimal pembelian Rp500.000" },
+  "discount": {},
+  "payment_term": {},
+  "return_policy": {},
+  "policy": {}
 }
 ```
 
+Quote bisa gagal dengan dua bentuk — **tangani keduanya**:
+
+1. `200` dengan `data.valid: false` → baca `data.errors[].code`.
+2. `422` dengan `ok: false` → baca `code` (di root) dan `details.errors[].code`;
+   ringkasan tambahan ada di `details.details.summary` dan `details.details.moq`.
+
 Kode error yang mungkin muncul:
 
-| `errors[].code` | Tindakan |
+| `code` | Tindakan |
 | --- | --- |
 | `MOQ_NOT_MET` | Sebutkan batas minimum dari `moq.description`; jangan buat pesanan |
 | `PRODUCT_NOT_IN_CATALOG` | Tawarkan produk lain dari katalog |
@@ -170,6 +203,24 @@ python .../erp.py register \
 Wajib: `name`, `email`, `username`, `phone` (pakai `--phone`), dan
 `parent-tenant-id`. `parent-tenant-id` boleh dihilangkan kalau
 `OPENCLAW_PARENT_TENANT_ID` sudah diisi di `erp.env`.
+
+Kalau nomor sudah dipakai, server membalas `422`:
+
+```json
+{"ok": false, "status": 422, "code": "PHONE_ALREADY_REGISTERED",
+ "error": "...",
+ "details": {"code": "PHONE_ALREADY_REGISTERED", "retryable": false,
+             "is_registered": true,
+             "reseller": { "id": 9, "name": "Budi Lama", "phone_number": "089999999999" },
+             "errors": []}}
+```
+
+- `details.is_registered: true` + `details.reseller` → nomor sudah punya akun.
+  Jangan ulangi pendaftaran; pakai nomor itu untuk `check`/`catalog`.
+- `details.retryable: false` → jangan mencoba perintah yang sama lagi; minta
+  perbaikan data atau eskalasi.
+- `details.errors[]` berisi daftar kesalahan validasi (string) — jelaskan ke
+  pengguna dengan bahasa manusia.
 
 ### `update` — ubah profil reseller
 
@@ -253,6 +304,7 @@ pengelola, bukan ke pelanggan.
 | `is_registered: false` | "Nomornya belum terdaftar kak, mau aku daftarkan sekarang?" |
 | `is_registered: true` | "Sudah terdaftar ya kak, atas nama <nama>." |
 | `status: 422` saat register | "Datanya belum bisa dipakai: <error>. Boleh dicek lagi?" |
+| `code: PHONE_ALREADY_REGISTERED` | "Nomor ini sudah terdaftar kak, atas nama <details.reseller.name>. Mau lanjut pesan dengan akun itu?" |
 | `status: 401/403` | "Aku perlu bantuan tim untuk sambungkan akunnya." (eskalasi) |
 | Timeout / koneksi gagal | "Koneksi ke sistem sedang lambat, aku coba lagi ya kak." (coba 1x, lalu eskalasi) |
 | `escalation_required: true` | "Untuk kebijakan ini aku perlu konfirmasi tim HJ dulu ya kak." |
