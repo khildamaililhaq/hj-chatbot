@@ -242,7 +242,11 @@ python .../erp.py orders --phone 08123456789
 `GET /api/v3/product_purchase_orders?reseller_phone_number=...`
 
 Respons `orders[]`: `order_id`, `order_number`, `status`, `total_price`,
-`created_at`, `payment_method`, `delivery_method`, `items_count`.
+`created_at`, `payment_method`, `delivery_method`, `items_count`, dan
+`tracking_url` (bisa `null`).
+
+`tracking_url` di daftar ini **tidak** ditampilkan ke reseller; link pelacakan
+hanya dikirim sekali pada konfirmasi pembuatan pesanan.
 
 ### `order-create` — buat pesanan
 
@@ -261,6 +265,26 @@ python .../erp.py order-create --phone 08123456789 \
 
 **Jangan pernah menjalankan ini tanpa `quote` yang `valid: true` lebih dulu.**
 Setelah `quote` valid, tampilkan ringkasan dan minta konfirmasi terakhir.
+
+Respons `201` (`data`):
+
+```json
+{
+  "message": "ok",
+  "order_id": 321,
+  "order_number": "PO-2026-000321",
+  "status": "pending",
+  "total_price": 640000,
+  "delivery_cost": 15000,
+  "payment_term_days": 14,
+  "payment_due_date": "2026-11-19",
+  "tracking_url": "https://erp.contoh.co/track/PO-2026-000321"
+}
+```
+
+Semua field kecuali `message`, `order_id`, `order_number`, `status`,
+`total_price`, `delivery_cost` bisa `null`. **Kirim `tracking_url` ke reseller
+apa adanya kalau tidak `null`; jangan mengarang atau memodifikasi link.**
 
 ### `order-update` — ubah pesanan yang ada
 

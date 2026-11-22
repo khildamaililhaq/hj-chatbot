@@ -165,8 +165,34 @@ The helper reads `tools/erp.env` directly, so it works even though nanobot gives
 - The helper assumes the quote endpoint accepts the same body as order creation (`reseller_phone_number`, `items`, `payment_method`, `delivery_method`) — matching `swagger.yaml`. `pick_time` is only sent for `order-create`/`order-update`.
 - Registration requires a `parent_tenant_id`, and the API has no endpoint to list factories. Configure a default above or the agent will ask.
 - A phone number is the reseller identity. If registration returns `422` with `PHONE_ALREADY_REGISTERED`, the helper passes the machine-readable `code` and the existing `reseller` through (`details`), and the agent is instructed to continue with that account instead of registering again.
+- `order-create` returns `tracking_url` (nullable) together with `order_number`, `total_price`, `delivery_cost`, `payment_term_days`, and `payment_due_date`. `AGENTS.md` requires the agent to forward that link verbatim in the order confirmation, to omit the line entirely when it is `null`, and never to invent or edit a link. Tracking links are only surfaced at creation time, not in order-history summaries.
 - `tools/erp.env` sits inside the workspace, so it is readable by the agent. `AGENTS.md` forbids opening it. The admin panel is the access boundary for the file.
 - The ERP host must be reachable from the container; private ERP installs need a public host or a tunnel.
+
+## Inbound access control (whitelist)
+
+Every channel decides per message whether the sender may talk to the agent. The rule nanobot applies (`BaseChannel.is_allowed`) is:
+
+| `allowFrom` | Behaviour |
+|---|---|
+| `[]` (empty) | **Deny.** Unknown DM senders get a pairing code instead of the agent, and nothing reaches the LLM. |
+| `["*"]` | Allow everyone. |
+| explicit entries | Allow only exact matches. |
+| pairing store | Senders approved once in nanobot's own WebUI (Settings → Pairing) stay allowed even when the list is empty. |
+
+Entries are matched as opaque strings against the channel's sender id, so the format matters:
+
+| Channel | Entry format | Example |
+|---|---|---|
+| Telegram | numeric user ID, or username without `@` | `123456789`, `budi_santoso` |
+| WhatsApp (linked device) | international number without `+` | `6281234567890` |
+| Feishu | `open_id` | `ou_xxx` |
+
+The admin panel normalises these on save: a pasted `+62 812-3456-7890` or `0812-3456-7890` becomes `6281234567890` on WhatsApp, a leading `@` is stripped on Telegram, duplicates are removed, and `*` is preserved. Group JIDs (containing `@`) are left verbatim.
+
+For a customer-service inbox, list the reseller numbers explicitly. With an empty list, a new contact still triggers a pairing reply — approve it in nanobot's WebUI (port `8765`) if you want them in without editing config.
+
+> **WhatsApp “official API” caveat:** nanobot 0.4.0 ships two WhatsApp channels: `whatsapp` (linked device via Neonize, not the official Cloud API) and `whatsapp_agent` (Meta's *agent platform* API, which can only talk to its own creator). There is no WhatsApp Business Cloud API channel. If you need Cloud API, run a small bridge that forwards Meta webhooks to nanobot's WebSocket channel and posts replies back — ask and this template can include one.
 
 ## API Endpoints
 

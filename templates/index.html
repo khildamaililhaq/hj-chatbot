@@ -141,11 +141,22 @@
                          x-model="config.channels.telegram.token" placeholder="Token from @BotFather">
                 </div>
                 <div>
-                  <label class="block text-xs text-gray-500 mb-1">Allowed Users (comma-separated)</label>
+                  <label class="block text-xs text-gray-500 mb-1">Inbound allowlist</label>
                   <input type="text" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                          :value="(config.channels.telegram.allowFrom || []).join(', ')"
+                         placeholder="123456789, budi_santoso"
                          @input="config.channels.telegram.allowFrom = $event.target.value.split(',').map(s => s.trim()).filter(Boolean)">
                 </div>
+                <p class="md:col-span-2 text-[11px] text-gray-500 dark:text-gray-400">
+                  User ID angka atau username tanpa <code class="font-mono">@</code>, dipisah koma.
+                  Kosong = tolak semua pesan masuk. Isi <code class="font-mono">*</code> = terima semua.
+                </p>
+                <p x-show="allowEmpty('telegram')" class="md:col-span-2 text-[11px] text-amber-600 dark:text-amber-400">
+                  Daftar kosong: semua pengirim DM ditolak, mereka hanya menerima kode pairing.
+                </p>
+                <p x-show="allowOpen('telegram')" class="md:col-span-2 text-[11px] text-amber-600 dark:text-amber-400">
+                  <code class="font-mono">*</code> aktif: siapa pun bisa mengirim pesan.
+                </p>
               </div>
             </div>
 
@@ -159,9 +170,10 @@
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3" x-show="config.channels.whatsapp.enabled">
                 <div>
-                  <label class="block text-xs text-gray-500 mb-1">Allowed Numbers (comma-separated)</label>
+                  <label class="block text-xs text-gray-500 mb-1">Inbound allowlist</label>
                   <input type="text" class="w-full bg-gray-100 border border-gray-300 dark:bg-gray-800 dark:border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                          :value="(config.channels.whatsapp.allowFrom || []).join(', ')"
+                         placeholder="6281234567890"
                          @input="config.channels.whatsapp.allowFrom = $event.target.value.split(',').map(s => s.trim()).filter(Boolean)">
                 </div>
                 <div>
@@ -172,6 +184,18 @@
                     <option value="mention">Mention only</option>
                   </select>
                 </div>
+                <p class="md:col-span-2 text-[11px] text-gray-500 dark:text-gray-400">
+                  Nomor format internasional tanpa <code class="font-mono">+</code>, contoh
+                  <code class="font-mono">6281234567890</code>. Awalan <code class="font-mono">0</code>
+                  otomatis diubah jadi <code class="font-mono">62</code>.
+                  Kosong = tolak semua pesan masuk. Isi <code class="font-mono">*</code> = terima semua.
+                </p>
+                <p x-show="allowEmpty('whatsapp')" class="md:col-span-2 text-[11px] text-amber-600 dark:text-amber-400">
+                  Daftar kosong: semua pengirim DM ditolak, mereka hanya menerima kode pairing.
+                </p>
+                <p x-show="allowOpen('whatsapp')" class="md:col-span-2 text-[11px] text-amber-600 dark:text-amber-400">
+                  <code class="font-mono">*</code> aktif: siapa pun bisa mengirim pesan.
+                </p>
                 <p class="md:col-span-2 text-xs text-gray-500 dark:text-gray-400">
                   WhatsApp uses linked-device pairing. After saving, pair it with
                   <code class="font-mono">nanobot channels login whatsapp</code> (QR scan).
@@ -663,6 +687,16 @@
           await fetch('/api/gateway/restart', { method: 'POST' });
           this.showToast('Gateway restarting', 'success');
           setTimeout(() => this.loadStatus(), 2000);
+        },
+
+        allowEmpty(name) {
+          const list = this.config.channels?.[name]?.allowFrom || [];
+          return list.length === 0;
+        },
+
+        allowOpen(name) {
+          const list = this.config.channels?.[name]?.allowFrom || [];
+          return list.includes('*');
         },
 
         webuiNeedsSecret() {

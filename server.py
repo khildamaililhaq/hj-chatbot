@@ -361,6 +361,42 @@ def validate_websocket_config(data):
         )
 
 
+def clean_allow_from(entries, digits_only=False):
+    """Normalise an inbound allowlist the way each channel matches it.
+
+    nanobot compares `allowFrom` entries as opaque strings against the sender
+    id, so a pasted `+62 812-3456-789` never matches WhatsApp's `628123456789`.
+    Telegram usernames are compared without the leading `@`.
+    """
+    cleaned = []
+    seen = set()
+    for raw in entries:
+        if not isinstance(raw, str):
+            continue
+        value = raw.strip()
+        if not value:
+            continue
+        if value == "*":
+            token = "*"
+        elif digits_only:
+            # Group JIDs (`...@g.us`) and LIDs must stay verbatim.
+            if "@" in value:
+                token = value
+            else:
+                token = re.sub(r"\D", "", value)
+                # WhatsApp sender ids are E.164 without `+` (62812...), so a
+                # pasted local number (0812...) would never match on its own.
+                if token.startswith("0"):
+                    token = "62" + token[1:]
+        else:
+            token = value.lstrip("@").strip()
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        cleaned.append(token)
+    return cleaned
+
+
 def normalize_config(data):
     """Apply nanobot 0.4 migrations that Config.model_validate() does not run."""
     tools = data.get("tools")
@@ -381,6 +417,14 @@ def normalize_config(data):
             # WhatsApp now uses linked-device pairing instead of a bridge.
             for legacy in ("bridgeUrl", "bridge_url", "bridgeToken", "bridge_token"):
                 whatsapp.pop(legacy, None)
+
+        for name, chan in channels.items():
+            if not isinstance(chan, dict):
+                continue
+            digits_only = name in {"whatsapp", "whatsapp_agent"}
+            for key in ("allowFrom", "allow_from"):
+                if isinstance(chan.get(key), list):
+                    chan[key] = clean_allow_from(chan[key], digits_only=digits_only)
     return data
 
 

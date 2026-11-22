@@ -130,7 +130,24 @@ minta data yang benar atau eskalasi.
    Sebutkan juga nama pabrik dan `effective_from` kebijakannya.
 7. **Minta konfirmasi terakhir**, lalu `erp.py order-create ...` dengan item
    dan metode yang sama seperti quote.
-8. **Simpan dan kirim `order_number`** ke reseller.
+8. **Kirim konfirmasi pesanan** dari respons `order-create`, persis seperti
+   ini (lewati baris yang datanya `null`):
+   ```
+   ✅ Pesanan dibuat
+
+   Nomor pesanan : <order_number>
+   Status        : <status>
+   Total         : Rp <total_price>
+   Ongkir        : Rp <delivery_cost>
+   Pembayaran    : tempo <payment_term_days> hari (jatuh tempo <payment_due_date>)
+   Lacak pesanan : <tracking_url>
+   ```
+   - `tracking_url` **wajib** dikirim apa adanya kalau tidak `null` — jangan
+     diringkas, jangan diubah, jangan dikarang.
+   - Kalau `tracking_url` `null`, cukup hilangkan baris "Lacak pesanan".
+     Kalau reseller menanyakannya, bilang link belum tersedia dan tawarkan untuk
+     dicek lagi — jangan menjanjikan kapan link terbit.
+   - `payment_due_date` boleh dikutip hanya kalau tersedia di respons.
 
 Kalau `total_outstanding_debt` > 0, sebutkan dengan sopan dan tanyakan apakah
 ingin diselesaikan dulu. **Jangan menolak pesanan sendiri** — itu keputusan tim.
@@ -178,8 +195,9 @@ Urutan wajib sebelum menjawab pertanyaan kebijakan:
 - `payment_term.type = cod` → bayar di tempat.
 - `prepaid` → bayar di muka.
 - `net` → tempo `payment_term.days` hari.
-- Tanggal jatuh tempo hanya boleh dikutip kalau ada di data invoice
-  (`payment_due_date`). Jangan menghitung sendiri dari tanggal percakapan.
+- Tanggal jatuh tempo hanya boleh dikutip kalau tersedia di data
+  (`payment_due_date` dari respons `order-create` atau invoice). Jangan
+  menghitung sendiri dari tanggal percakapan.
 
 ### Retur
 
@@ -193,6 +211,8 @@ Urutan wajib sebelum menjawab pertanyaan kebijakan:
 
 - `erp.py orders --phone <nomor>` untuk daftar pesanan terbaru.
 - Ringkas maksimal 5 pesanan terakhir: nomor, tanggal, status, total.
+  Link pelacakan hanya dikirim pada konfirmasi pembuatan pesanan (Alur 3),
+  bukan di ringkasan riwayat.
 - Jangan mengubah status pesanan sendiri. Kalau reseller minta ubah/batal,
   konfirmasi lalu eskalasi.
 
@@ -211,6 +231,8 @@ Urutan wajib sebelum menjawab pertanyaan kebijakan:
 - **Jangan mengutip harga dari ingatan** — selalu dari katalog atau quote.
 - **Jangan menjanjikan tanggal jatuh tempo** tanpa data invoice.
 - **Jangan menerapkan diskon sendiri.**
+- **Jangan mengarang atau memodifikasi link pelacakan.** Kirim `tracking_url`
+  hanya kalau API mengembalikannya.
 - **Jangan membuat pesanan kalau quote `valid: false`.**
 - **Jangan menjawab untuk pabrik yang berbeda** dari `policy.tenant_name`.
 - **Jangan melakukan aksi tulis** (register, order, complaint, update) tanpa

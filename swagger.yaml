@@ -256,6 +256,9 @@ paths:
                           nullable: true
                         items_count:
                           type: integer
+                        tracking_url:
+                          type: string
+                          nullable: true
     post:
       summary: Create and Publish Product Purchase Order
       tags:
@@ -266,6 +269,32 @@ paths:
       responses:
         '201':
           description: created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  order_id:
+                    type: integer
+                  order_number:
+                    type: string
+                  status:
+                    type: string
+                  total_price:
+                    type: number
+                  delivery_cost:
+                    type: number
+                  payment_term_days:
+                    type: integer
+                    nullable: true
+                  payment_due_date:
+                    type: string
+                    nullable: true
+                  tracking_url:
+                    type: string
+                    nullable: true
         '422':
           description: validation failed (e.g. MOQ not met or product not in catalog)
           content:
