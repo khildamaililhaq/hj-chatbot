@@ -48,7 +48,10 @@ SECRET_FIELDS = {
     "webhookSecretToken",
     "token_issue_secret",
     "tokenIssueSecret",
+    "webhookSecret",
 }
+# Header-style secrets (MCP servers) are matched case-insensitively.
+_EXTRA_SECRET_KEYS = {"authorization", "proxy-authorization", "x-api-key"}
 KNOWN_CHANNELS = ("telegram", "whatsapp", "feishu", "websocket")
 # nanobot ships the WebUI/WebSocket channel as always enabled, so an absent
 # config block still means "running".
@@ -71,12 +74,53 @@ MAX_DOC_BYTES = 512 * 1024
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
+DATA_HOME = Path.home()
+
+
+def storage_is_persistent() -> bool:
+    """True when HOME (``/data`` in the image) is a mounted volume."""
+    try:
+        return os.path.ismount(str(DATA_HOME))
+    except OSError:
+        return False
+
+
+def load_or_create_admin_password() -> tuple[str, bool]:
+    """Reuse the generated password so redeploys keep working credentials."""
+    path = DATA_HOME / ".nanobot" / "admin_password"
+    try:
+        existing = path.read_text(encoding="utf-8").strip()
+        if existing:
+            return existing, False
+    except OSError:
+        pass
+    password = secrets.token_urlsafe(16)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(password + "\n")
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return password, True
+
+
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 
 if not ADMIN_PASSWORD:
-    ADMIN_PASSWORD = secrets.token_urlsafe(16)
-    print(f"Generated admin password: {ADMIN_PASSWORD}")
+    ADMIN_PASSWORD, _generated = load_or_create_admin_password()
+    if _generated:
+        print(f"Generated admin password: {ADMIN_PASSWORD}")
+    else:
+        print("Using stored admin password from " + str(DATA_HOME / ".nanobot" / "admin_password"))
+
+if not storage_is_persistent():
+    print(
+        "WARNING: HOME is not a mounted volume - config, workspace and sessions "
+        "will be lost on redeploy. Mount a volume at " + str(DATA_HOME)
+    )
 
 
 class BasicAuthBackend(AuthenticationBackend):
@@ -229,7 +273,9 @@ def _doc_info(path: Path, name: str | None = None) -> dict:
     return info
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
+def _atomic_write_text(
+    path: Path, text: str, *, mode: int | None = None, force_mode: bool = False
+) -> None:
     """Write via a temp file + rename so the gateway never reads a partial file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
@@ -238,7 +284,13 @@ def _atomic_write_text(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        if path.exists():
+        target_mode = mode if mode is not None else 0o644
+        if force_mode:
+            try:
+                os.chmod(tmp, target_mode)
+            except OSError:
+                pass
+        elif path.exists():
             try:
                 os.chmod(tmp, path.stat().st_mode & 0o777)
             except OSError:
@@ -246,7 +298,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
         else:
             # mkstemp creates 0600; workspace docs are ordinary Markdown files.
             try:
-                os.chmod(tmp, 0o644)
+                os.chmod(tmp, target_mode)
             except OSError:
                 pass
         os.replace(tmp, path)
@@ -258,11 +310,15 @@ def _atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
+def _is_secret_key(key: str) -> bool:
+    return key in SECRET_FIELDS or key.lower() in _EXTRA_SECRET_KEYS
+
+
 def mask_secrets(data, _path=""):
     if isinstance(data, dict):
         result = {}
         for k, v in data.items():
-            if k in SECRET_FIELDS and isinstance(v, str) and v:
+            if _is_secret_key(k) and isinstance(v, str) and v:
                 result[k] = v[:8] + "***" if len(v) > 8 else "***"
             else:
                 result[k] = mask_secrets(v, f"{_path}.{k}")
@@ -297,7 +353,7 @@ def merge_config(new_data, existing_data):
         result = dict(existing_data) if isinstance(existing_data, dict) else {}
         for key, value in new_data.items():
             existing_value = existing_data.get(key) if isinstance(existing_data, dict) else None
-            if key in SECRET_FIELDS and isinstance(value, str) and (value.endswith("***") or value == ""):
+            if _is_secret_key(key) and isinstance(value, str) and (value.endswith("***") or value == ""):
                 result[key] = existing_value if existing_value is not None else ""
             elif value is None and isinstance(existing_data, dict) and key in existing_data:
                 # The admin form uses null for untouched optional fields.
@@ -428,6 +484,11 @@ def normalize_config(data):
             for key in ("allowFrom", "allow_from"):
                 if isinstance(chan.get(key), list):
                     chan[key] = clean_allow_from(chan[key], digits_only=digits_only)
+
+        # Customer-facing replies must not leak internal tool traces, progress
+        # strings, or model reasoning. Force these off for every save.
+        for key in ("sendProgress", "sendToolHints", "showReasoning"):
+            channels[key] = False
     return data
 
 
@@ -577,6 +638,10 @@ async def api_status(request: Request):
         "channels": channels,
         "cron": {"count": len(cron_jobs), "jobs": cron_jobs},
         "kirimdev": bridge.status_dict() if bridge is not None else {"enabled": False},
+        "storage": {
+            "home": str(DATA_HOME),
+            "persistent": storage_is_persistent(),
+        },
     })
 
 
@@ -680,7 +745,12 @@ async def kirimdev_webhook(request: Request):
         payload = json.loads(raw) if raw else {}
     except ValueError:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
-    bridge.enqueue(request.headers.get("x-kirim-event", ""), payload)
+    event = request.headers.get("x-kirim-event", "")
+    if event in ("", "message.received") and not bridge.status.get("connected"):
+        # Make Kirimdev retry instead of silently dropping a customer message.
+        return JSONResponse({"error": "bridge not connected"}, status_code=503)
+    if not bridge.enqueue(event, payload):
+        return JSONResponse({"error": "bridge queue full"}, status_code=503)
     return JSONResponse({"ok": True})
 
 
@@ -741,7 +811,10 @@ async def api_workspace_file(request: Request):
 
     try:
         async with workspace_lock:
-            _atomic_write_text(path, content)
+            if name.endswith(".env"):
+                _atomic_write_text(path, content, mode=0o600, force_mode=True)
+            else:
+                _atomic_write_text(path, content)
     except OSError as e:
         return JSONResponse(
             {"error": f"Failed to write {path.name}: {e}"}, status_code=500
@@ -772,6 +845,37 @@ async def api_gateway_restart(request: Request):
         return auth_err
     asyncio.create_task(gateway.restart())
     return JSONResponse({"ok": True})
+
+
+def enforce_customer_safe_channels(config) -> bool:
+    """Disable agent progress/tool/reasoning traces on existing configs.
+
+    normalize_config() only runs on save; this migrates a config written by an
+    older template so tool calls stop leaking into customer channels after the
+    next restart.
+    """
+    try:
+        channels = config.channels
+    except Exception:
+        return False
+    changed = False
+    for flag in ("send_progress", "send_tool_hints", "show_reasoning"):
+        if getattr(channels, flag, False):
+            try:
+                setattr(channels, flag, False)
+                changed = True
+            except Exception:
+                pass
+    if changed:
+        try:
+            save_config(config)
+            print(
+                "Channel safety: disabled progress, tool hints and reasoning "
+                "for customer-facing replies"
+            )
+        except Exception as e:
+            print(f"Channel safety migration error: {type(e).__name__}: {e}")
+    return changed
 
 
 def _config_ready(config) -> bool:
@@ -847,6 +951,8 @@ def save_kirimdev_settings(settings: dict) -> None:
     _atomic_write_text(
         KIRIMDEV_SETTINGS_FILE,
         json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
+        mode=0o600,
+        force_mode=True,
     )
 
 
@@ -953,6 +1059,8 @@ async def lifespan(app):
         print(message)
         gateway.logs.append(message)
         config = None
+    if config is not None:
+        enforce_customer_safe_channels(config)
     settings = load_kirimdev_settings()
     sync_kirimdev_mcp(settings)
     bridge = _build_bridge(config, settings)

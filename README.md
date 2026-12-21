@@ -242,8 +242,10 @@ Check the status pill on the card, or `GET /api/status` → `kirimdev.connected:
 
 - **Gateway must be running** — the bridge talks to nanobot's WebSocket channel on `127.0.0.1:8765` and retries with backoff until it is up. If you set `channels.websocket.allowFrom` to a restricted list, add `kirimdev-bridge` to it.
 - **Text only for now**: text messages are bridged; images, audio, documents and stickers are received but ignored (logged).
+- **No internal traces in chat**: `channels.sendProgress`, `channels.sendToolHints`, and `channels.showReasoning` are forced off on every config save, and an existing config is migrated on boot. The bridge also drops `message` frames whose `kind` is `tool_hint` or `progress`, so things like `read TOOLS.md` or `$ erp.py check` can never be sent to a customer.
 - **24-hour window**: WhatsApp only allows free-form replies within 24 hours of the customer's last message. Outside that window Meta rejects the send (`outside_24h_window`); the bridge logs it. Send an approved template from the Kirimdev dashboard to re-open the conversation.
 - **Whitelist belongs here**, not in nanobot's `channels.whatsapp` (that card configures the neonize linked-device channel, which this bridge does not use).
+- **Retries instead of drops**: while the bridge is not connected to the gateway (or its queue is full), `/webhook/kirimdev` answers `503`, so Kirimdev retries the delivery instead of the customer message being lost.
 - **MCP is operator-only**: ticking the MCP box adds `tools.mcpServers.kirimdev` (Streamable HTTP, Bearer key) with a read-only tool allowlist — `list_phone_numbers`, `list_conversations`, `get_conversation`, `list_messages`, `get_message`, `search_contacts`, `list_labels`, `list_templates`. `send_message` is intentionally excluded so the agent cannot double-post replies that already go over the WebSocket channel. Restart the gateway after changing the MCP box.
 
 ## API Endpoints
@@ -288,3 +290,35 @@ cannot import name 'CacheableResult' from 'mcp.types'
 That came from the old litellm-based provider stack being resolved against mcp 2.x. nanobot 0.4.x uses the OpenAI SDK directly and requires mcp 1.x, so a rebuild resolves the conflict. Rebuild the Railway service after pulling this change.
 
 Your existing `/data/.nanobot/config.json` is preserved. After the rebuild, open the admin panel once and save the configuration to write it in the 0.4 schema. If you use OpenRouter, select **OpenRouter** under **Agent Defaults** so provider detection is explicit.
+
+## Persistence
+
+State lives on the `/data` volume. **If it is not mounted, everything resets on redeploy** — the admin panel shows an amber warning and the container log prints `WARNING: HOME is not a mounted volume`.
+
+| What | Where | Survives redeploy |
+|---|---|---|
+| nanobot config | `/data/.nanobot/config.json` | ✅ with volume |
+| Kirimdev bridge settings (API key, whitelist) | `/data/.nanobot/kirimdev.json` | ✅ with volume |
+| Generated admin password | `/data/.nanobot/admin_password` | ✅ with volume |
+| Agent workspace (`AGENTS.md`, `SOUL.md`, `tools/erp.env`, …) | `/data/.nanobot/workspace/` | ✅ with volume |
+| Sessions, memory, WhatsApp auth | `/data/.nanobot/` | ✅ with volume |
+| `ADMIN_PASSWORD`, `ADMIN_USERNAME`, `SEED_WORKSPACE`, `KIRIMDEV_*` | Railway Variables | ✅ (service settings) |
+
+Notes:
+
+- If `ADMIN_PASSWORD` is not set, a random password is generated **once** and stored in `/data/.nanobot/admin_password` (mode 0600). It is reused on later boots, so redeploys no longer change it — as long as the volume exists.
+- Panel settings override env vars. `KIRIMDEV_*` variables only act as defaults when a field has not been saved from the panel.
+- Seeding (`SEED_WORKSPACE`) only copies files that do not exist yet, so panel/workspace edits are never overwritten.
+- Railway: attach the volume to the service at mount path `/data`. Removing the volume or deploying a brand-new service starts from zero.
+
+## Testing
+
+Regression tests live in `tests/` and use only the standard library:
+
+```bash
+docker run --rm -v "$PWD":/src:ro -w /src \
+  -e ADMIN_PASSWORD=test-password nanobot \
+  python -m unittest discover -s tests -v
+```
+
+They cover webhook signature verification (including secret rotation and replay window), inbound payload parsing, allowlist normalisation, reply chunking, dropping of `tool_hint`/`progress` frames, secret masking for `Authorization` headers, and the Kirimdev settings file.

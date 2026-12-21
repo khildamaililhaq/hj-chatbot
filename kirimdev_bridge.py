@@ -26,11 +26,11 @@ import asyncio
 import hashlib
 import hmac
 import json
-import os
 import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -294,12 +294,14 @@ class KirimdevBridge:
     def verify(self, raw_body: bytes, header: str | None) -> bool:
         return verify_signature(raw_body, header, self.cfg.webhook_secrets)
 
-    def enqueue(self, event: str, payload: Any) -> None:
+    def enqueue(self, event: str, payload: Any) -> bool:
         """Queue a verified webhook event for the worker (never blocks)."""
         try:
             self.queue.put_nowait((event, payload))
         except asyncio.QueueFull:
             self._log("Kirimdev bridge: queue full, dropping event")
+            return False
+        return True
 
     async def _worker(self) -> None:
         while self._running:
@@ -336,7 +338,8 @@ class KirimdevBridge:
             self._numbers[chat_id] = message.phone_number_id
 
         if message.message_id:
-            await self._mark_read(message.phone_number_id, message.message_id)
+            # Best-effort receipt; never block the queue on the upstream call.
+            asyncio.create_task(self._mark_read(message.phone_number_id, message.message_id))
 
         if not await self._ensure_connected():
             self._log(
@@ -371,10 +374,9 @@ class KirimdevBridge:
     # -- nanobot websocket -------------------------------------------------
     async def _bootstrap_token(self) -> str:
         assert self._http is not None
-        http_base = self.cfg.ws_url.replace("ws://", "http://", 1).replace(
-            "wss://", "https://", 1
-        )
-        origin = http_base.rstrip("/")
+        parts = urlsplit(self.cfg.ws_url)
+        scheme = "https" if parts.scheme == "wss" else "http"
+        origin = f"{scheme}://{parts.netloc}"
         headers = {}
         if self.cfg.token_issue_secret:
             headers["Authorization"] = f"Bearer {self.cfg.token_issue_secret}"
@@ -425,6 +427,7 @@ class KirimdevBridge:
                 self._ws = None
                 self._connected = False
                 self.status["connected"] = False
+                self._streams.clear()
             if not self._running:
                 return
             await asyncio.sleep(delay)
@@ -439,13 +442,20 @@ class KirimdevBridge:
             return
         event = frame.get("event")
         chat_id = str(frame.get("chat_id") or "")
+        stream_key = (chat_id, str(frame.get("stream_id") or ""))
         if event == "delta":
-            self._streams[chat_id] = self._streams.get(chat_id, "") + str(frame.get("text") or "")
+            self._streams[stream_key] = self._streams.get(stream_key, "") + str(
+                frame.get("text") or ""
+            )
         elif event == "stream_end":
-            text = self._streams.pop(chat_id, "")
+            text = self._streams.pop(stream_key, "")
             if text.strip():
                 await self._deliver(chat_id, text)
         elif event == "message":
+            # nanobot marks intermediate breadcrumbs with kind=tool_hint|progress;
+            # those must never reach the customer.
+            if frame.get("kind") in {"tool_hint", "progress"}:
+                return
             text = str(frame.get("text") or "")
             if text.strip():
                 await self._deliver(chat_id, text)

@@ -40,6 +40,13 @@
       </button>
     </header>
 
+    <div x-show="status.storage && !status.storage.persistent" x-cloak
+         class="mb-4 px-4 py-3 rounded-xl text-sm bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30">
+      <strong class="font-medium">Storage is not persistent.</strong>
+      <code class="font-mono">/data</code> is not a mounted volume, so config, workspace files, Kirimdev settings and sessions are lost on every redeploy.
+      Mount a volume at <code class="font-mono">/data</code> (Railway → Settings → Volumes).
+    </div>
+
     <div class="flex gap-1 mb-6 border-b border-gray-200 dark:border-gray-800">
       <button @click="tab = 'config'" class="px-4 py-2 text-sm font-medium rounded-t-lg transition"
               :class="tab === 'config' ? 'bg-gray-200 text-gray-900 dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'">Configuration</button>
@@ -211,8 +218,8 @@
                 </div>
                 <div class="flex items-center gap-3">
                   <span class="text-[11px] px-2 py-0.5 rounded-full"
-                        :class="kirimdev.status?.connected ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400' : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'"
-                        x-text="kirimdev.status?.connected ? 'Connected' : 'Offline'"></span>
+                        :class="(status.kirimdev || kirimdev.status)?.connected ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400' : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'"
+                        x-text="(status.kirimdev || kirimdev.status)?.connected ? 'Connected' : 'Offline'"></span>
                   <label class="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" class="rounded bg-gray-100 border-gray-300 dark:bg-gray-800 dark:border-gray-600" x-model="kirimdev.enabled">
                     <span class="text-xs text-gray-500 dark:text-gray-400">Enabled</span>
