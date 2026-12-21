@@ -16,6 +16,7 @@ from kirimdev_bridge import (
     parse_allowed_numbers,
     parse_message_received,
     split_text,
+    to_whatsapp_text,
     verify_signature,
 )
 
@@ -140,6 +141,31 @@ class TextTests(unittest.TestCase):
 
     def test_chat_id(self):
         self.assertEqual(chat_id_for("6281234567890"), "wa:6281234567890")
+
+    def test_markdown_is_flattened(self):
+        raw = (
+            "### Ringkasan\n\n"
+            "**Total:** Rp 25.000\n\n"
+            "- Teh Tarik x1\n"
+            "* Teh Bahagia x2\n\n"
+            "Lihat [katalog](https://example.com/k) atau `erp.py`.\n"
+            "```json\n{\"a\": 1}\n```\n"
+        )
+        out = to_whatsapp_text(raw)
+        self.assertNotIn("###", out)
+        self.assertNotIn("**", out)
+        self.assertNotIn("`", out)
+        self.assertIn("Ringkasan", out)
+        self.assertIn("*Total:* Rp 25.000", out)
+        self.assertIn("• Teh Tarik x1", out)
+        self.assertIn("• Teh Bahagia x2", out)
+        self.assertIn("katalog (https://example.com/k)", out)
+        self.assertIn("erp.py", out)
+        self.assertIn('{"a": 1}', out)
+
+    def test_plain_text_is_untouched(self):
+        text = "Halo kak, pesanan *PO-1* sudah diproses.\n\nAda lagi?"
+        self.assertEqual(to_whatsapp_text(text), text)
 
 
 class FrameTests(unittest.IsolatedAsyncioTestCase):

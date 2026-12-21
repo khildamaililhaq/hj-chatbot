@@ -171,6 +171,30 @@ def split_text(text: str, limit: int = MAX_TEXT_CHARS) -> list[str]:
     return chunks
 
 
+def to_whatsapp_text(text: str) -> str:
+    """Flatten common Markdown into plain WhatsApp-friendly text.
+
+    The agent is instructed not to use Markdown, but LLMs slip; this keeps
+    ``**bold**``, ``# headings``, fenced code and Markdown links out of customer
+    chats while preserving WhatsApp's own ``*bold*`` syntax.
+    """
+    out = text or ""
+    # ```lang ... ``` -> inner text
+    out = re.sub(r"```[^\n`]*\n", "", out)
+    out = out.replace("```", "")
+    # "### Title" -> "Title"
+    out = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", out)
+    # **bold** -> *bold* (WhatsApp bold)
+    out = re.sub(r"\*\*(.+?)\*\*", r"*\1*", out, flags=re.S)
+    # [text](https://...) -> text (https://...)
+    out = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", out)
+    # leading "- item" / "* item" -> "• item"
+    out = re.sub(r"(?m)^\s*[-*]\s+", "• ", out)
+    # leftover inline `code`
+    out = out.replace("`", "")
+    return out
+
+
 def chat_id_for(phone: str) -> str:
     """Stable nanobot chat id per WhatsApp number (`^[A-Za-z0-9_:-]{1,64}$`)."""
     safe = re.sub(r"[^A-Za-z0-9_:-]", "", phone)
@@ -475,7 +499,7 @@ class KirimdevBridge:
                 "(set KIRIMDEV_PHONE_NUMBER_ID)"
             )
             return
-        for chunk in split_text(text):
+        for chunk in split_text(to_whatsapp_text(text)):
             await self._send_text(phone_number_id, phone, chunk)
 
     async def _send_text(self, phone_number_id: str, to: str, body: str) -> None:
