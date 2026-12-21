@@ -192,7 +192,59 @@ The admin panel normalises these on save: a pasted `+62 812-3456-7890` or `0812-
 
 For a customer-service inbox, list the reseller numbers explicitly. With an empty list, a new contact still triggers a pairing reply — approve it in nanobot's WebUI (port `8765`) if you want them in without editing config.
 
-> **WhatsApp “official API” caveat:** nanobot 0.4.0 ships two WhatsApp channels: `whatsapp` (linked device via Neonize, not the official Cloud API) and `whatsapp_agent` (Meta's *agent platform* API, which can only talk to its own creator). There is no WhatsApp Business Cloud API channel. If you need Cloud API, run a small bridge that forwards Meta webhooks to nanobot's WebSocket channel and posts replies back — ask and this template can include one.
+> **WhatsApp “official API” caveat:** nanobot 0.4.0 ships two WhatsApp channels: `whatsapp` (linked device via Neonize, not the official Cloud API) and `whatsapp_agent` (Meta's *agent platform* API, which can only talk to its own creator). There is no WhatsApp Business Cloud API channel.
+>
+> **Use the Kirimdev bridge instead** — see [WhatsApp via Kirimdev](#whatsapp-via-kirimdev-official-cloud-api) below. It drives nanobot's WebSocket channel from Kirimdev webhooks, so you get the official Cloud API without touching the neonize channel.
+
+## WhatsApp via Kirimdev (official Cloud API)
+
+[Kirimdev](https://kirimdev.com) wraps Meta's WhatsApp Cloud API with a Meta-compatible REST API and signed webhooks. This template ships a bridge (`kirimdev_bridge.py`) that connects it to nanobot:
+
+```
+customer WhatsApp
+      │
+      ▼
+Kirimdev Cloud API ── webhook POST /webhook/kirimdev (HMAC) ──► admin app
+                                                                      │
+                                              nanobot WebSocket client │ (127.0.0.1:8765)
+                                                                      ▼
+                                                                  nanobot agent
+                                                                      │
+Kirimdev REST ◄── POST /v1/{phone_number_id}/messages ◄── reply over WebSocket
+```
+
+One agent session per number (`chat_id = wa:<phone>`), so conversations keep their history across reconnects. Inbound messages are marked read with a typing indicator.
+
+### Configure
+
+Everything lives in the admin panel: **Configuration → Channels → WhatsApp (Kirimdev Cloud API)**.
+
+| Field | Description |
+|---|---|
+| **Enabled** | Turn the bridge on/off |
+| **API Key** | `kdv_live_...` from Kirimdev **Settings → API Keys** |
+| **Webhook Signing Secret** | Signing secret of the webhook subscription; comma-separate several during rotation |
+| **Phone Number ID** | Optional default sender id; normally read from each webhook's metadata |
+| **Inbound allowlist** | Numbers allowed to talk to the agent. **Empty denies everyone; `*` allows everyone.** `0812...` is normalised to `62812...` |
+| **MCP (read-only)** | Registers Kirimdev's MCP server in `tools.mcpServers` for operator commands |
+
+The settings are stored in `/data/.nanobot/kirimdev.json`, so they survive restarts. Environment variables (`KIRIMDEV_API_KEY`, `KIRIMDEV_WEBHOOK_SECRET`, `KIRIMDEV_ALLOWED_NUMBERS`, `KIRIMDEV_PHONE_NUMBER_ID`, `KIRIMDEV_BRIDGE_DISABLED`, `KIRIMDEV_API_BASE`) still work as defaults when a value has not been saved from the panel; the panel wins.
+
+Then in the Kirimdev dashboard create a webhook subscription:
+
+1. **Webhook URL**: `https://<your-admin-domain>/webhook/kirimdev` (the card shows the exact URL)
+2. **Events**: `message.received` (status/other events are accepted and ignored)
+3. Copy the **signing secret** into the card.
+
+Check the status pill on the card, or `GET /api/status` → `kirimdev.connected: true`. The bridge logs to the container output (`Kirimdev bridge: ...`).
+
+### Notes
+
+- **Gateway must be running** — the bridge talks to nanobot's WebSocket channel on `127.0.0.1:8765` and retries with backoff until it is up. If you set `channels.websocket.allowFrom` to a restricted list, add `kirimdev-bridge` to it.
+- **Text only for now**: text messages are bridged; images, audio, documents and stickers are received but ignored (logged).
+- **24-hour window**: WhatsApp only allows free-form replies within 24 hours of the customer's last message. Outside that window Meta rejects the send (`outside_24h_window`); the bridge logs it. Send an approved template from the Kirimdev dashboard to re-open the conversation.
+- **Whitelist belongs here**, not in nanobot's `channels.whatsapp` (that card configures the neonize linked-device channel, which this bridge does not use).
+- **MCP is operator-only**: ticking the MCP box adds `tools.mcpServers.kirimdev` (Streamable HTTP, Bearer key) with a read-only tool allowlist — `list_phone_numbers`, `list_conversations`, `get_conversation`, `list_messages`, `get_message`, `search_contacts`, `list_labels`, `list_templates`. `send_message` is intentionally excluded so the agent cannot double-post replies that already go over the WebSocket channel. Restart the gateway after changing the MCP box.
 
 ## API Endpoints
 
@@ -204,6 +256,9 @@ For a customer-service inbox, list the reseller numbers explicitly. With an empt
 | `PUT` | `/api/config` | Yes | Save config |
 | `GET` | `/api/status` | Yes | Gateway, provider, channel status |
 | `GET` | `/api/logs` | Yes | Recent gateway log lines |
+| `GET` | `/api/kirimdev` | Yes | Kirimdev bridge settings (secrets masked) + status |
+| `PUT` | `/api/kirimdev` | Yes | Save bridge settings, sync MCP, restart bridge |
+| `POST` | `/webhook/kirimdev` | No (HMAC) | Kirimdev inbound webhook for the WhatsApp bridge |
 | `GET` | `/api/workspace` | Yes | List editable workspace files |
 | `GET` | `/api/workspace/{name}` | Yes | Read one workspace file (supports `tools/erp.env`) |
 | `PUT` | `/api/workspace/{name}` | Yes | Write one workspace file |

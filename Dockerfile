@@ -20,6 +20,7 @@ RUN uv pip install --system --no-cache "nanobot-ai==0.4.0" -r /app/requirements.
 RUN mkdir -p /data/.nanobot
 
 COPY server.py /app/server.py
+COPY kirimdev_bridge.py /app/kirimdev_bridge.py
 COPY templates/ /app/templates/
 COPY seed/ /app/seed/
 COPY start.sh /app/start.sh

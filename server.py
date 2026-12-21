@@ -31,6 +31,8 @@ from nanobot.config.loader import (
 )
 from nanobot.config.schema import Config
 
+from kirimdev_bridge import DEFAULT_API_BASE, BridgeConfig, KirimdevBridge
+
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 SECRET_FIELDS = {
     "api_key",
@@ -187,6 +189,7 @@ class GatewayManager:
 gateway = GatewayManager()
 config_lock = asyncio.Lock()
 workspace_lock = asyncio.Lock()
+bridge: KirimdevBridge | None = None
 
 
 def resolve_workspace() -> Path:
@@ -573,6 +576,7 @@ async def api_status(request: Request):
         "providers": providers,
         "channels": channels,
         "cron": {"count": len(cron_jobs), "jobs": cron_jobs},
+        "kirimdev": bridge.status_dict() if bridge is not None else {"enabled": False},
     })
 
 
@@ -581,6 +585,103 @@ async def api_logs(request: Request):
     if auth_err:
         return auth_err
     return JSONResponse({"lines": list(gateway.logs)})
+
+
+async def api_kirimdev_get(request: Request):
+    auth_err = require_auth(request)
+    if auth_err:
+        return auth_err
+    settings = load_kirimdev_settings()
+    return JSONResponse({
+        "enabled": bool(settings.get("enabled")),
+        "apiKey": _mask_secret(settings.get("apiKey")),
+        "webhookSecret": _mask_secret(settings.get("webhookSecret")),
+        "phoneNumberId": str(settings.get("phoneNumberId") or ""),
+        "allowedNumbers": list(settings.get("allowedNumbers") or []),
+        "mcpEnabled": bool(settings.get("mcpEnabled")),
+        "apiBase": str(settings.get("apiBase") or DEFAULT_API_BASE),
+        "webhookPath": "/webhook/kirimdev",
+        "status": bridge.status_dict() if bridge is not None else {"enabled": False},
+    })
+
+
+async def api_kirimdev_put(request: Request):
+    auth_err = require_auth(request)
+    if auth_err:
+        return auth_err
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "Payload must be a JSON object"}, status_code=400)
+
+    existing = load_kirimdev_settings()
+    settings = dict(existing)
+    for key in ("enabled", "mcpEnabled"):
+        if key in body:
+            if not isinstance(body[key], bool):
+                return JSONResponse(
+                    {"error": f"{key} must be true or false"}, status_code=400
+                )
+            settings[key] = body[key]
+    if "phoneNumberId" in body:
+        settings["phoneNumberId"] = str(body.get("phoneNumberId") or "").strip()
+    if "apiBase" in body:
+        base = str(body.get("apiBase") or "").strip().rstrip("/")
+        settings["apiBase"] = base or DEFAULT_API_BASE
+    if "allowedNumbers" in body:
+        raw = body.get("allowedNumbers")
+        if not isinstance(raw, list):
+            return JSONResponse(
+                {"error": "allowedNumbers must be a list"}, status_code=400
+            )
+        settings["allowedNumbers"] = clean_allow_from(
+            [str(item) for item in raw], digits_only=True
+        )
+    settings["apiKey"] = _keep_secret(
+        body.get("apiKey"), str(existing.get("apiKey") or "")
+    )
+    settings["webhookSecret"] = _keep_secret(
+        body.get("webhookSecret"), str(existing.get("webhookSecret") or "")
+    )
+
+    if settings["enabled"]:
+        if not settings["apiKey"]:
+            return JSONResponse(
+                {"error": "API key is required when the bridge is enabled"}, status_code=400
+            )
+        if not settings["webhookSecret"]:
+            return JSONResponse(
+                {"error": "Webhook signing secret is required when the bridge is enabled"},
+                status_code=400,
+            )
+
+    try:
+        save_kirimdev_settings(settings)
+    except OSError as e:
+        return JSONResponse({"error": f"Failed to save settings: {e}"}, status_code=500)
+
+    sync_kirimdev_mcp(settings)
+    await restart_bridge()
+    return JSONResponse({"ok": True})
+
+
+async def kirimdev_webhook(request: Request):
+    """Signed inbound webhook from Kirimdev (WhatsApp Cloud API)."""
+    if bridge is None or not bridge.cfg.enabled:
+        return JSONResponse(
+            {"error": "Kirimdev bridge is not configured"}, status_code=503
+        )
+    raw = await request.body()
+    if not bridge.verify(raw, request.headers.get("x-kirim-signature")):
+        return JSONResponse({"error": "invalid signature"}, status_code=401)
+    try:
+        payload = json.loads(raw) if raw else {}
+    except ValueError:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+    bridge.enqueue(request.headers.get("x-kirim-event", ""), payload)
+    return JSONResponse({"ok": True})
 
 
 async def api_workspace_list(request: Request):
@@ -690,8 +791,161 @@ def _config_ready(config) -> bool:
     return False
 
 
+KIRIMDEV_SETTINGS_FILE = Path.home() / ".nanobot" / "kirimdev.json"
+# Read-only MCP tools exposed to the agent. send_message is deliberately absent:
+# replies already travel over the WebSocket channel, so letting the agent send
+# directly would double-post to the customer.
+KIRIMDEV_MCP_TOOLS = (
+    "list_phone_numbers",
+    "list_conversations",
+    "get_conversation",
+    "list_messages",
+    "get_message",
+    "search_contacts",
+    "list_labels",
+    "list_templates",
+)
+
+
+def _kirimdev_env_settings() -> dict:
+    api_key = os.environ.get("KIRIMDEV_API_KEY", "").strip()
+    disabled = os.environ.get("KIRIMDEV_BRIDGE_DISABLED", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+    return {
+        "enabled": bool(api_key and os.environ.get("KIRIMDEV_WEBHOOK_SECRET", "").strip())
+        and not disabled,
+        "apiKey": api_key,
+        "webhookSecret": os.environ.get("KIRIMDEV_WEBHOOK_SECRET", "").strip(),
+        "phoneNumberId": os.environ.get("KIRIMDEV_PHONE_NUMBER_ID", "").strip(),
+        "allowedNumbers": [
+            part.strip()
+            for part in os.environ.get("KIRIMDEV_ALLOWED_NUMBERS", "").split(",")
+            if part.strip()
+        ],
+        "mcpEnabled": bool(api_key),
+        "apiBase": os.environ.get("KIRIMDEV_API_BASE", DEFAULT_API_BASE).rstrip("/"),
+    }
+
+
+def load_kirimdev_settings() -> dict:
+    """Env vars provide defaults; values saved from the admin panel win."""
+    settings = _kirimdev_env_settings()
+    try:
+        raw = json.loads(KIRIMDEV_SETTINGS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        raw = None
+    if isinstance(raw, dict):
+        for key in list(settings):
+            if key in raw:
+                settings[key] = raw[key]
+    return settings
+
+
+def save_kirimdev_settings(settings: dict) -> None:
+    KIRIMDEV_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(
+        KIRIMDEV_SETTINGS_FILE,
+        json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
+    )
+
+
+def _mask_secret(value: object) -> str:
+    text = str(value or "")
+    if not text:
+        return ""
+    if len(text) <= 8:
+        return "***"
+    return text[:8] + "***"
+
+
+def _keep_secret(new_value: object, existing: str) -> str:
+    """Empty or masked form values keep the stored secret."""
+    if not isinstance(new_value, str):
+        return existing
+    value = new_value.strip()
+    if not value or value.endswith("***"):
+        return existing
+    return value
+
+
+def sync_kirimdev_mcp(settings: dict) -> None:
+    """Keep tools.mcpServers.kirimdev in sync with the bridge settings."""
+    try:
+        config = load_config()
+    except Exception:
+        return
+    from nanobot.config.schema import MCPServerConfig
+
+    servers = dict(config.tools.mcp_servers)
+    existing = servers.get("kirimdev")
+    want = bool(settings.get("mcpEnabled")) and bool(settings.get("apiKey"))
+
+    if want:
+        base = str(settings.get("apiBase") or DEFAULT_API_BASE).rstrip("/")
+        wanted = MCPServerConfig(
+            type="streamableHttp",
+            url=f"{base}/mcp",
+            headers={"Authorization": f"Bearer {settings['apiKey']}"},
+            enabled_tools=list(KIRIMDEV_MCP_TOOLS),
+        )
+        if existing is not None and existing.model_dump(by_alias=True) == wanted.model_dump(
+            by_alias=True
+        ):
+            return
+        servers["kirimdev"] = wanted
+    else:
+        if existing is None:
+            return
+        servers.pop("kirimdev", None)
+
+    config.tools.mcp_servers = servers
+    try:
+        save_config(config)
+    except Exception as e:
+        print(f"Kirimdev MCP sync error: {type(e).__name__}: {e}")
+
+
+def _build_bridge(config, settings: dict | None = None) -> KirimdevBridge:
+    """Wire the Kirimdev bridge to the gateway's WebSocket listener."""
+    try:
+        data = config.model_dump(by_alias=True) if config is not None else {}
+    except Exception:
+        data = {}
+    ws = ((data.get("channels") or {}).get("websocket") or {}) if isinstance(data, dict) else {}
+    if not isinstance(ws, dict):
+        ws = {}
+    host = str(ws.get("host") or "127.0.0.1")
+    connect_host = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host
+    port = int(ws.get("port") or 8765)
+    path = str(ws.get("path") or "/")
+    secret = ws.get("tokenIssueSecret") or ws.get("token_issue_secret") or ""
+    resolved = settings if settings is not None else load_kirimdev_settings()
+    cfg = BridgeConfig.from_settings(
+        resolved,
+        ws_url=f"ws://{connect_host}:{port}{path}",
+        token_issue_secret=str(secret),
+    )
+    return KirimdevBridge(cfg)
+
+
+async def restart_bridge() -> KirimdevBridge:
+    global bridge
+    if bridge is not None:
+        await bridge.stop()
+    try:
+        config = load_config()
+    except Exception:
+        config = None
+    bridge = _build_bridge(config)
+    if bridge.cfg.enabled:
+        await bridge.start()
+    return bridge
+
+
 @asynccontextmanager
 async def lifespan(app):
+    global bridge
     try:
         config = load_config()
     except Exception as e:
@@ -699,11 +953,18 @@ async def lifespan(app):
         print(message)
         gateway.logs.append(message)
         config = None
+    settings = load_kirimdev_settings()
+    sync_kirimdev_mcp(settings)
+    bridge = _build_bridge(config, settings)
+    if bridge.cfg.enabled:
+        await bridge.start()
     if config is not None and _config_ready(config):
         asyncio.create_task(gateway.start())
     try:
         yield
     finally:
+        if bridge is not None:
+            await bridge.stop()
         await gateway.stop()
 
 
@@ -714,6 +975,9 @@ routes = [
     Route("/api/config", api_config_put, methods=["PUT"]),
     Route("/api/status", api_status),
     Route("/api/logs", api_logs),
+    Route("/api/kirimdev", api_kirimdev_get, methods=["GET"]),
+    Route("/api/kirimdev", api_kirimdev_put, methods=["PUT"]),
+    Route("/webhook/kirimdev", kirimdev_webhook, methods=["POST"]),
     Route("/api/workspace", api_workspace_list, methods=["GET"]),
     Route("/api/workspace/{name:path}", api_workspace_file, methods=["GET", "PUT"]),
     Route("/api/gateway/start", api_gateway_start, methods=["POST"]),
