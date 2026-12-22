@@ -79,10 +79,30 @@ python .../erp.py check --phone 08123456789
 
 `GET /api/v3/reseller_check_registration?phone_number=...`
 
-Respons: `is_registered`, `reseller` (bisa `null`) berisi `id`, `name`,
-`phone_number`, `tenant_name`, `total_outstanding_debt`, `status`.
+Respons: `is_registered`, `tenant_selected`, `next_step` (contoh
+`choose_tenant`), dan `reseller` (bisa `null`) berisi `id`, `name`,
+`phone_number`, `tenant_id`, `tenant_name`, `total_outstanding_debt`, `status`.
+
+- `tenant_selected: false` → akun ada tapi belum punya cabang; pilih cabang
+  lewat `erp.py tenants` lalu `erp.py update --parent-tenant-id`.
 
 Gunakan ini **sebelum** mendaftarkan atau membuat pesanan.
+
+### `tenants` — daftar cabang/pabrik untuk pendaftaran
+
+```
+python .../erp.py tenants [--q "Bandung"] [--limit 50]
+```
+
+`GET /api/v3/tenants?q=...&limit=...`
+
+Hanya berisi cabang level HJ Own/Licensed yang menerima reseller. `q` opsional
+(cari nama cabang), `limit` default 50, maksimal 100.
+
+Respons `tenants[]`: `tenant_id`, `name`, `level`, `is_active`, `address`
+(bisa `null`). Tampilkan nama (dan alamat singkat bila ada) ke calon reseller,
+lalu pakai `tenant_id` yang dia pilih sebagai `parent_tenant_id` saat
+`register` maupun `update`.
 
 ### `policy` — kebijakan penjualan (MOQ, ongkir, diskon, termin, retur)
 
@@ -201,8 +221,21 @@ python .../erp.py register \
 `POST /api/v3/reseller_registration`
 
 Wajib: `name`, `email`, `username`, `phone` (pakai `--phone`), dan
-`parent-tenant-id`. `parent-tenant-id` boleh dihilangkan kalau
-`OPENCLAW_PARENT_TENANT_ID` sudah diisi di `erp.env`.
+`parent-tenant-id` yang berasal dari daftar `erp.py tenants`.
+`parent-tenant-id` hanya boleh dihilangkan kalau `OPENCLAW_PARENT_TENANT_ID`
+sudah diisi di `erp.env` dan memang cabang yang dituju.
+
+Kode error `422` yang mungkin:
+
+| `code` | Arti |
+| --- | --- |
+| `PHONE_ALREADY_REGISTERED` | Nomor sudah punya akun (`details.reseller`) |
+| `PARENT_TENANT_REQUIRED` | `parent_tenant_id` belum diisi |
+| `PARENT_TENANT_NOT_FOUND` | ID cabang tidak ada |
+| `PARENT_TENANT_INVALID_LEVEL` | Level cabang tidak boleh menerima reseller |
+| `PARENT_TENANT_NOT_ACCEPTING_RESELLERS` | Cabang sedang tidak menerima reseller |
+
+`details.allowed_levels` (bila ada) berisi level cabang yang diterima.
 
 Kalau nomor sudah dipakai, server membalas `422`:
 
@@ -329,6 +362,8 @@ pengelola, bukan ke pelanggan.
 | `is_registered: true` | "Sudah terdaftar ya kak, atas nama <nama>." |
 | `status: 422` saat register | "Datanya belum bisa dipakai: <error>. Boleh dicek lagi?" |
 | `code: PHONE_ALREADY_REGISTERED` | "Nomor ini sudah terdaftar kak, atas nama <details.reseller.name>. Mau lanjut pesan dengan akun itu?" |
+| `PARENT_TENANT_REQUIRED` / `PARENT_TENANT_NOT_FOUND` | "Cabangnya belum aku pilih, mau lihat daftar cabangnya dulu?" |
+| `PARENT_TENANT_INVALID_LEVEL` / `PARENT_TENANT_NOT_ACCEPTING_RESELLERS` | "Cabang itu belum bisa terima mitra baru. Aku carikan cabang lain ya." |
 | `status: 401/403` | "Aku perlu bantuan tim untuk sambungkan akunnya." (eskalasi) |
 | Timeout / koneksi gagal | "Koneksi ke sistem sedang lambat, aku coba lagi ya kak." (coba 1x, lalu eskalasi) |
 | `escalation_required: true` | "Untuk kebijakan ini aku perlu konfirmasi tim HJ dulu ya kak." |

@@ -149,6 +149,7 @@ Through the built-in `exec` tool, for example:
 ```bash
 python /data/.nanobot/workspace/tools/erp.py catalog --phone 08123456789
 python /data/.nanobot/workspace/tools/erp.py check --phone 08123456789
+python /data/.nanobot/workspace/tools/erp.py tenants --q Bandung
 python /data/.nanobot/workspace/tools/erp.py policy --phone 08123456789
 python /data/.nanobot/workspace/tools/erp.py quote --phone 08123456789 --items "12:3,15:1"
 python /data/.nanobot/workspace/tools/erp.py order-create --phone 08123456789 --items "12:3,15:1"
@@ -163,7 +164,7 @@ The helper reads `tools/erp.env` directly, so it works even though nanobot gives
 - Prices come only from `product_catalog`; the agent is instructed never to invent discounts, shipping, or MOQ.
 - Policy questions (MOQ, shipping, discount, payment term, returns) are answered **only** from `GET /api/v3/sales_policy`, and every order is preceded by `POST /api/v3/product_purchase_orders/quote`. If the API returns `escalation_required: true` or `policy: null`, the agent escalates instead of guessing.
 - The helper assumes the quote endpoint accepts the same body as order creation (`reseller_phone_number`, `items`, `payment_method`, `delivery_method`) — matching `swagger.yaml`. `pick_time` is only sent for `order-create`/`order-update`.
-- Registration requires a `parent_tenant_id`, and the API has no endpoint to list factories. Configure a default above or the agent will ask.
+- Registration requires a `parent_tenant_id` chosen from `GET /api/v3/tenants` (exposed as `erp.py tenants [--q] [--limit]`). The agent lists branches, waits for the customer to pick one, and the choice is locked afterwards — catalog, policy and orders all follow that branch. Accounts with `is_registered: true` but `tenant_selected: false` (`next_step: choose_tenant`) are completed with `erp.py update --parent-tenant-id`.
 - A phone number is the reseller identity. If registration returns `422` with `PHONE_ALREADY_REGISTERED`, the helper passes the machine-readable `code` and the existing `reseller` through (`details`), and the agent is instructed to continue with that account instead of registering again.
 - `order-create` returns `tracking_url` (nullable) together with `order_number`, `total_price`, `delivery_cost`, `payment_term_days`, and `payment_due_date`. `AGENTS.md` requires the agent to forward that link verbatim in the order confirmation, to omit the line entirely when it is `null`, and never to invent or edit a link. Tracking links are only surfaced at creation time, not in order-history summaries.
 - `tools/erp.env` sits inside the workspace, so it is readable by the agent. `AGENTS.md` forbids opening it. The admin panel is the access boundary for the file.

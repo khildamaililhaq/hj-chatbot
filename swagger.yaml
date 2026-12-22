@@ -72,6 +72,12 @@ paths:
                 properties:
                   is_registered:
                     type: boolean
+                  tenant_selected:
+                    type: boolean
+                  next_step:
+                    type: string
+                    nullable: true
+                    example: choose_tenant
                   reseller:
                     type: object
                     nullable: true
@@ -95,6 +101,54 @@ paths:
                   message:
                     type: string
                     nullable: true
+  "/api/v3/tenants":
+    get:
+      summary: List Tenant Choices
+      tags:
+      - Tenants
+      security:
+      - token_auth: []
+      parameters:
+      - name: q
+        in: query
+        required: false
+        description: Search by tenant name
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: Max results (default 50, max 100)
+        schema:
+          type: integer
+      description: 'Daftar cabang/pabrik yang boleh dipilih saat pendaftaran reseller:
+        hanya level HJ Own/Licensed dengan is_had_reseller true.'
+      responses:
+        '200':
+          description: successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  tenants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        tenant_id:
+                          type: integer
+                        name:
+                          type: string
+                        level:
+                          type: string
+                        is_active:
+                          type: boolean
+                        address:
+                          type: string
+                          nullable: true
   "/api/v3/reseller_registration":
     post:
       summary: Register a New Reseller
@@ -103,10 +157,14 @@ paths:
       security:
       - token_auth: []
       parameters: []
-      description: Pendaftaran reseller baru. Nomor HP dinormalisasi, sehingga 0812...,
+      description: 'Pendaftaran reseller baru. Nomor HP dinormalisasi, sehingga 0812...,
         +62812..., dan 62812... dianggap sama, dan satu nomor hanya boleh dipakai
-        satu reseller. Jika nomor sudah terdaftar, respons 422 berisi code PHONE_ALREADY_REGISTERED
-        beserta data reseller yang sudah ada.
+        satu reseller. Cabang/pabrik (parent_tenant_id) wajib dipilih saat pendaftaran
+        dari daftar GET /api/v3/tenants (hanya HJ Own/Licensed dengan is_had_reseller
+        true). Jika nomor sudah terdaftar, respons 422 berisi code PHONE_ALREADY_REGISTERED
+        beserta data reseller yang sudah ada. Jika parent_tenant_id kosong/tidak valid,
+        code yang dikembalikan: PARENT_TENANT_REQUIRED, PARENT_TENANT_NOT_FOUND, PARENT_TENANT_INVALID_LEVEL,
+        atau PARENT_TENANT_NOT_ACCEPTING_RESELLERS.'
       responses:
         '201':
           description: created
@@ -125,6 +183,11 @@ paths:
                     example: PHONE_ALREADY_REGISTERED
                   retryable:
                     type: boolean
+                    nullable: true
+                  allowed_levels:
+                    type: array
+                    items:
+                      type: string
                     nullable: true
                   is_registered:
                     type: boolean

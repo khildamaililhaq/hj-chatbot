@@ -223,6 +223,14 @@ def run(args: argparse.Namespace, cfg: dict[str, str]) -> tuple[dict, int]:
             {"phone_number": ph(phone)},
         )
 
+    if args.command == "tenants":
+        params = {}
+        if getattr(args, "q", None):
+            params["q"] = args.q.strip()
+        if getattr(args, "limit", None):
+            params["limit"] = str(args.limit)
+        return api(cfg, "GET", "/api/v3/tenants", params)
+
     if args.command == "policy":
         return api(
             cfg,
@@ -383,6 +391,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("check", parents=[common], help="cek status pendaftaran")
     p.add_argument("--phone", required=True)
+
+    p = sub.add_parser(
+        "tenants",
+        parents=[common],
+        help="daftar cabang/pabrik yang bisa dipilih saat pendaftaran",
+    )
+    p.add_argument("--q", help="cari nama cabang")
+    p.add_argument("--limit", type=int, help="maksimal hasil (default 50, maks 100)")
 
     p = sub.add_parser(
         "policy",
