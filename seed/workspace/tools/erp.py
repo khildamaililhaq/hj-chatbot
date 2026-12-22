@@ -75,21 +75,40 @@ def normalize_phone(raw: str) -> str:
     return digits
 
 
-def parse_items(spec: str) -> list[dict[str, int]]:
-    items: list[dict[str, int]] = []
+def parse_items(spec: str) -> list[dict[str, object]]:
+    items: list[dict[str, object]] = []
     for part in (spec or "").split(","):
         part = part.strip()
         if not part:
             continue
-        if ":" not in part:
-            raise ValueError(f"format item harus product_id:qty, bukan {part!r}")
-        product_id, quantity = part.split(":", 1)
-        pid, qty = int(product_id), int(quantity)
+        fields = part.split(":")
+        if len(fields) not in (2, 3):
+            raise ValueError(
+                "format item harus product_id:qty atau product_id:qty:storage, "
+                f"bukan {part!r}"
+            )
+        try:
+            pid = int(fields[0])
+            qty = int(fields[1])
+        except ValueError:
+            raise ValueError(
+                f"product_id dan qty harus angka ({part!r})"
+            ) from None
         if pid <= 0 or qty <= 0:
-            raise ValueError(f"product_id dan qty harus lebih dari 0 ({part!r})")
-        items.append({"product_id": pid, "quantity": qty})
+            raise ValueError(
+                f"product_id dan qty harus lebih dari 0 ({part!r})"
+            )
+        item: dict[str, object] = {"product_id": pid, "quantity": qty}
+        if len(fields) == 3:
+            storage = fields[2].strip().lower()
+            if storage not in {"ambient", "cold"}:
+                raise ValueError(
+                    f"storage harus ambient atau cold, bukan {fields[2]!r}"
+                )
+            item["storage_type"] = storage
+        items.append(item)
     if not items:
-        raise ValueError("minimal satu item, contoh: --items 12:3")
+        raise ValueError("minimal satu item, contoh: --items 12:3 atau 12:3:cold")
     return items
 
 
@@ -426,7 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("order-create", parents=[common], help="buat pesanan")
     p.add_argument("--phone", required=True)
-    p.add_argument("--items", required=True, help='format "12:3,15:1"')
+    p.add_argument("--items", required=True, help='format "12:3,15:2:cold"')
     p.add_argument("--payment", default="cash")
     p.add_argument("--delivery", default="pickup")
     p.add_argument("--pick-time")
@@ -446,7 +465,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("quote", parents=[common], help="estimasi total pesanan (wajib sebelum order)")
     p.add_argument("--phone", required=True)
-    p.add_argument("--items", required=True, help='format "12:3,15:1"')
+    p.add_argument("--items", required=True, help='format "12:3,15:2:cold"')
     p.add_argument("--payment", default="cash")
     p.add_argument("--delivery", default="pickup")
 

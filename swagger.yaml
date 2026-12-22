@@ -30,6 +30,8 @@ paths:
                 properties:
                   message:
                     type: string
+                  cold_chain_enabled:
+                    type: boolean
                   products:
                     type: array
                     items:
@@ -48,6 +50,16 @@ paths:
                           type: number
                         category:
                           type: string
+                        storage_policy:
+                          type: string
+                          example: either
+                        allowed_storage_types:
+                          type: array
+                          items:
+                            type: string
+                        default_storage_type:
+                          type: string
+                          example: ambient
   "/api/v3/reseller_check_registration":
     get:
       summary: Check Reseller Registration
@@ -359,7 +371,9 @@ paths:
                     type: string
                     nullable: true
         '422':
-          description: validation failed (e.g. MOQ not met or product not in catalog)
+          description: 'validation failed (codes: MOQ_NOT_MET, PRODUCT_NOT_IN_CATALOG,
+            INVALID_QUANTITY, STORAGE_TYPE_NOT_ALLOWED, COLD_CHAIN_DISABLED, COLD_STORAGE_UNAVAILABLE,
+            INVALID_PAYMENT_METHOD, INVALID_DELIVERY_METHOD)'
           content:
             application/json:
               schema:
@@ -416,6 +430,13 @@ paths:
                         type: integer
                       quantity:
                         type: integer
+                      storage_type:
+                        type: string
+                        enum:
+                        - ambient
+                        - cold
+                        default: ambient
+                        description: 'Penyimpanan: ambient (Normal) atau cold (Dingin)'
                     required:
                     - product_id
                     - quantity
@@ -465,6 +486,13 @@ paths:
                         type: integer
                       quantity:
                         type: integer
+                      storage_type:
+                        type: string
+                        enum:
+                        - ambient
+                        - cold
+                        default: ambient
+                        description: 'Penyimpanan: ambient (Normal) atau cold (Dingin)'
               required:
               - reseller_phone_number
   "/api/v3/complaints":
@@ -642,6 +670,11 @@ paths:
                           type: string
                         quantity:
                           type: integer
+                        storage_type:
+                          type: string
+                          enum:
+                          - ambient
+                          - cold
                         unit_price:
                           type: number
                         line_total:
@@ -686,7 +719,9 @@ paths:
                     type: object
                     nullable: true
         '422':
-          description: validation failed (e.g. product not in catalog or MOQ not met)
+          description: 'validation failed (codes: MOQ_NOT_MET, PRODUCT_NOT_IN_CATALOG,
+            INVALID_QUANTITY, STORAGE_TYPE_NOT_ALLOWED, COLD_CHAIN_DISABLED, COLD_STORAGE_UNAVAILABLE,
+            INVALID_PAYMENT_METHOD, INVALID_DELIVERY_METHOD)'
           content:
             application/json:
               schema:
@@ -739,6 +774,13 @@ paths:
                         type: integer
                       quantity:
                         type: integer
+                      storage_type:
+                        type: string
+                        enum:
+                        - ambient
+                        - cold
+                        default: ambient
+                        description: 'Penyimpanan: ambient (Normal) atau cold (Dingin)'
                     required:
                     - product_id
                     - quantity

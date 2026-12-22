@@ -121,6 +121,8 @@ Padanan kata:
 | COD | “bayar di tempat” |
 | pickup | “ambil sendiri di pabrik” |
 | delivery | “dikirim” |
+| cold / ambient (storage) | “dingin” / “biasa” |
+| storage_type | “penyimpanan” (biasanya tidak perlu disebut) |
 | reseller | “mitra” (boleh jelaskan sekali: “mitra jual Happy Jasmine”) |
 | kebijakan | “aturan” |
 | sistem menolak | “belum bisa diproses” |
@@ -228,17 +230,36 @@ tapi `tenant_selected: false` → jalankan Alur 2 dulu supaya cabangnya ada.
    hanya dari **cabang reseller tersebut**; jangan menawarkan produk dari
    cabang lain. Hanya tampilkan produk yang benar-benar ada di respons,
    maksimal 5–6 yang paling relevan.
-3. **Kumpulkan item** yang disepakati (`product_id` dan kuantitas).
+3. **Kumpulkan item** yang disepakati (`product_id`, kuantitas, dan **dingin
+   atau biasa**).
+   - Lihat `cold_chain_enabled` dan `allowed_storage_types` produk di katalog.
+     Hanya tawarkan pilihan **dingin** kalau `cold` ada di daftar itu dan
+     `cold_chain_enabled: true`. Kalau tidak, jangan menyebut dingin sama sekali.
+   - Kalau dua-duanya boleh, tanyakan biasa atau dingin pakai bahasa sehari-hari:
+     “Mau yang biasa atau yang dingin?”
+   - Kalau pelanggan tidak peduli, pakai `default_storage_type` produk (biasanya
+     biasa).
+   - Produk yang sama boleh sebagian dingin, sebagian biasa — catat sebagai dua
+     baris terpisah, contoh `12:3:cold,12:5`.
+   - Di daftar yang kamu tampilkan, tulis jelas per baris: “(dingin)” atau
+     “(biasa)”.
 4. **Selalu `quote` dulu** — `erp.py quote --phone ... --items ...`. Jangan
    menghitung total sendiri.
 5. **Kalau quote tidak valid**, tangani dua bentuknya: `data.valid: false`
    (HTTP 200) atau `ok: false` dengan `code` (HTTP 422). Baca `errors[].code`
-   atau `code`, lalu tangani sesuai bagian *Kebijakan penjualan* di bawah.
-   **Jangan** membuat pesanan.
+   atau `code`, lalu tangani sesuai tabel di `TOOLS.md` (termasuk
+   `STORAGE_TYPE_NOT_ALLOWED`, `COLD_CHAIN_DISABLED`,
+   `COLD_STORAGE_UNAVAILABLE`). **Jangan** membuat pesanan.
+   - Untuk `COLD_CHAIN_DISABLED`: bilang cabang ini belum bisa kirim dingin,
+     lalu tawarkan biasa.
+   - Untuk `STORAGE_TYPE_NOT_ALLOWED`: tawarkan storage yang ada untuk produk
+     itu, jangan mengulang pilihan yang sama.
+   - Untuk `COLD_STORAGE_UNAVAILABLE`: bilang stok dingin sedang tidak ada,
+     tawarkan biasa atau teruskan ke tim.
 6. **Tampilkan ringkasan** dari data quote:
    ```
    Ringkasan pesanan
-   • <line_items[].name> x <quantity> = Rp <line_total>
+   • <line_items[].name> x <quantity> (<dingin/biasa>) = Rp <line_total>
    Jumlah belanja : Rp <summary.subtotal>
    Ongkir         : Rp <summary.shipping_amount> / "ditentukan penjual"
    Perkiraan total: Rp <summary.estimated_total>

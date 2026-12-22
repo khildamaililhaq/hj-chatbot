@@ -67,9 +67,18 @@ python .../erp.py catalog --phone 08123456789
 
 `GET /api/v3/product_catalog?reseller_phone_number=...`
 
-Respons berisi `products[]`: `product_id`, `name`, `sku`, `description`,
-`base_price`, `category`. `base_price` adalah harga untuk reseller.
-Tampilkan harga sebagai rupiah, contoh `Rp 25.000`.
+Respons berisi `cold_chain_enabled` (boolean) dan `products[]`: `product_id`,
+`name`, `sku`, `description`, `base_price`, `category`, `storage_policy`,
+`allowed_storage_types[]`, `default_storage_type`.
+
+- `base_price` adalah harga untuk reseller. Tampilkan harga sebagai rupiah,
+  contoh `Rp 25.000`.
+- `allowed_storage_types` berisi nilai yang boleh dipakai di item:
+  `ambient` (Normal) atau `cold` (Dingin). Kalau `cold` tidak ada di daftar itu,
+  jangan tawarkan pilihan dingin untuk produk tersebut.
+- `cold_chain_enabled: false` → jangan menawarkan opsi dingin sama sekali.
+- `default_storage_type` adalah pilihan kalau reseller tidak menentukan
+  (biasanya `ambient`).
 
 ### `check` — cek status pendaftaran
 
@@ -152,7 +161,7 @@ diskon, termin, atau retur. Bentuk respons:
 ### `quote` — estimasi total sebelum membuat pesanan
 
 ```
-python .../erp.py quote --phone 08123456789 --items "12:3,15:1" \
+python .../erp.py quote --phone 08123456789 --items "12:3,15:1:cold" \
   --payment cash --delivery pickup
 ```
 
@@ -160,6 +169,13 @@ python .../erp.py quote --phone 08123456789 --items "12:3,15:1" \
 
 Body: `reseller_phone_number`, `items`, `payment_method`, `delivery_method`.
 **Tidak ada `pick_time` di quote** — itu hanya untuk `order-create`/`order-update`.
+
+Format `--items`: `product_id:qty` atau `product_id:qty:storage`, dipisah koma.
+`storage` adalah `ambient` (Normal) atau `cold` (Dingin); kalau dihilangkan,
+backend memakai default produk (`ambient`).
+
+Produk yang sama boleh muncul dua kali dengan storage berbeda, misalnya:
+`--items "12:3:cold,12:5"` berarti 3 Teh Tarik Dingin dan 5 Teh Tarik Normal.
 
 Respons sukses (`200`):
 
@@ -170,7 +186,9 @@ Respons sukses (`200`):
   "errors": [{ "code": "MOQ_NOT_MET", "message": "...", "product_id": null }],
   "line_items": [
     { "product_id": 12, "name": "Teh Tarik Indonesia", "sku": "TTI-01",
-      "quantity": 8, "unit_price": 25000, "line_total": 200000 }
+      "quantity": 3, "storage_type": "cold", "unit_price": 25000, "line_total": 75000 },
+    { "product_id": 12, "name": "Teh Tarik Indonesia", "sku": "TTI-01",
+      "quantity": 5, "storage_type": "ambient", "unit_price": 25000, "line_total": 125000 }
   ],
   "summary": {
     "subtotal": 320000,
@@ -200,6 +218,9 @@ Kode error yang mungkin muncul:
 | `MOQ_NOT_MET` | Sebutkan batas minimum dari `moq.description`; jangan buat pesanan |
 | `PRODUCT_NOT_IN_CATALOG` | Tawarkan produk lain dari katalog |
 | `INVALID_QUANTITY` | Minta jumlah yang benar |
+| `STORAGE_TYPE_NOT_ALLOWED` | Produk ini tidak boleh dengan storage itu; tawarkan pilihan yang ada |
+| `COLD_CHAIN_DISABLED` | Cabang belum melayani barang dingin; pakai `ambient` |
+| `COLD_STORAGE_UNAVAILABLE` | Barang dingin sedang tidak tersedia; tawarkan normal atau tanya tim |
 | `INVALID_PAYMENT_METHOD` | Tawarkan metode pembayaran yang valid |
 | `INVALID_DELIVERY_METHOD` | Tawarkan metode pengiriman yang valid |
 
@@ -285,16 +306,21 @@ hanya dikirim sekali pada konfirmasi pembuatan pesanan.
 
 ```
 python .../erp.py order-create --phone 08123456789 \
-  --items "12:3,15:1" \
+  --items "12:3:cold,12:5" \
   --payment cash \
   --delivery pickup
 ```
 
 `POST /api/v3/product_purchase_orders`
 
-- `--items` format `product_id:qty`, dipisah koma.
+- `--items` format `product_id:qty[:storage]`, dipisah koma; `storage` =
+  `ambient` (Normal) atau `cold` (Dingin). Produk yang sama boleh dua baris
+  dengan storage berbeda.
 - `--payment` default `cash`, `--delivery` default `pickup`.
 - `--pick-time` opsional, format ISO 8601 (`2026-11-05T10:00:00+07:00`).
+
+Kode error `STORAGE_TYPE_NOT_ALLOWED`, `COLD_CHAIN_DISABLED`, dan
+`COLD_STORAGE_UNAVAILABLE` berlaku sama seperti di `quote`.
 
 **Jangan pernah menjalankan ini tanpa `quote` yang `valid: true` lebih dulu.**
 Setelah `quote` valid, tampilkan ringkasan dan minta konfirmasi terakhir.
@@ -327,9 +353,10 @@ python .../erp.py order-update --id 321 --phone 08123456789 --items "12:5"
 
 `PUT /api/v3/product_purchase_orders/{id}`
 
-Butuh `--phone` (nomor pemesan). `--items`, `--payment`, `--delivery`, dan
-`--pick-time` opsional. Untuk pembatalan atau perubahan setelah diproses,
-eskalasi ke tim — jangan mengubah sendiri.
+Butuh `--phone` (nomor pemesan). `--items` (format sama dengan `order-create`,
+termasuk `:cold`), `--payment`, `--delivery`, dan `--pick-time` opsional.
+Untuk pembatalan atau perubahan setelah diproses, eskalasi ke tim — jangan
+mengubah sendiri.
 
 ### `complaint` — kirim komplain
 

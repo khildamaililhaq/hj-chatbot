@@ -174,6 +174,40 @@ class ErpCliTests(unittest.TestCase):
         self.assertNotIn("pick_time", call["body"])
         self.assertEqual(call["body"]["items"], [{"product_id": 12, "quantity": 3}])
 
+    def test_items_support_storage_split(self):
+        self.erp.calls.clear()
+        code, out, _ = self.run_cli(
+            "order-create", "--phone", "081234567890", "--items", "12:3:cold,12:5"
+        )
+        call = self.erp.calls[-1]
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            call["body"]["items"],
+            [
+                {"product_id": 12, "quantity": 3, "storage_type": "cold"},
+                {"product_id": 12, "quantity": 5},
+            ],
+        )
+
+    def test_quote_accepts_storage(self):
+        self.erp.calls.clear()
+        code, out, _ = self.run_cli(
+            "quote", "--phone", "081234567890", "--items", "12:3:cold"
+        )
+        call = self.erp.calls[-1]
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            call["body"]["items"],
+            [{"product_id": 12, "quantity": 3, "storage_type": "cold"}],
+        )
+
+    def test_bad_storage_is_rejected(self):
+        code, out, _ = self.run_cli(
+            "quote", "--phone", "081234567890", "--items", "12:3:frozen"
+        )
+        self.assertEqual(code, 2)
+        self.assertFalse(out["ok"])
+
     def test_policy_path(self):
         self.erp.calls.clear()
         code, out, _ = self.run_cli("policy", "--phone", "+62 812-3456-7890")
